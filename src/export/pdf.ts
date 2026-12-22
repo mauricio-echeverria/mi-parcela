@@ -1,15 +1,21 @@
 import { jsPDF } from 'jspdf'
-import type { ProjectState, ScenarioId, ViewMode } from '../types'
+import type { DistributionId, ProjectState, ScenarioId, ViewMode } from '../types'
 import type { CameraPreset, FloorView } from '../components/three/Scene'
 import type { QuinchoMode } from '../logic/quincho'
 import type { RainLevelId } from '../logic/drainage'
+import type { Quality, Season } from '../logic/vegetation'
 import { EXPORT_SECTIONS, PLANNED_ELEMENTS, DISTRIBUTION_LABEL, STATUS_LABEL, type CaptureSpec, type ExportSection, type SectionStatus, type SectionFacts } from './sections'
-import type { SceneGrab } from './capture'
-import { drawLabels } from './capture'
+import { downscale } from './capture'
+import { CaptureAbort } from './channel'
+import { visualOf, type ExportDriver } from './driver'
+import { runWithRestore } from './orchestrate'
+import type { VisualState } from './protocol'
+import type { CaptureRecord, CaptureSession, Img } from './session'
 
 /**
- * Generador del dossier PDF (A4 horizontal). El estado de la aplicación se controla a través de `ExportDriver`:
- * cada captura cambia escenario, vista, cámara y modo, espera el renderizado y restaura el estado al final.
+ * Generador del dossier PDF (A4 horizontal). Las capturas pasan por la sesión de captura (session.ts): cada una
+ * es una solicitud con id único que la escena confirma antes de leer el lienzo; los fallos se reintentan una vez
+ * y, si persisten, quedan marcados en el PDF. El estado del usuario se restaura siempre (try/finally).
  */
 
 export type ExportScope = 'A' | 'B' | 'both'
@@ -34,16 +40,20 @@ export interface ExportState {
   /** Planta visible del segundo piso y ocultar cubierta (opciones de visualización). */
   floorView: FloorView
   hideRoof: boolean
+  /** Estación y calidad gráfica (se mantienen las del usuario y quedan registradas). */
+  season: Season
+  quality: Quality
+  /** Quitasoles de la terraza de descanso (la lluvia intensa los cierra). */
+  umbrellaOpen: boolean[]
+  /** Distribución activa (solo lectura: la exportación no la cambia). */
+  distribution: DistributionId
 }
 
-export interface ExportDriver {
-  snapshot(): ExportState
-  /** Aplica el estado y espera a que la escena o el plano estén dibujados. */
-  apply(patch: Partial<ExportState>): Promise<void>
-  grabScene(scale: number): Promise<SceneGrab>
-  grabPlan(scale: number): Promise<{ url: string; width: number; height: number }>
-  /** Restaura el estado original y la cámara que tenía el usuario. */
-  restore(original: ExportState): Promise<void>
+export interface ExportOptions {
+  /** Dibujar las cotas sobre las imágenes 3D y en el plano. */
+  measures: boolean
+  /** Descargar también el registro técnico de capturas (JSON). */
+  log: boolean
 }
 
 export interface ExportProgress {
@@ -51,13 +61,40 @@ export interface ExportProgress {
   message: string
 }
 
+export interface ExportTotals {
+  captures: number
+  correct: number
+  reused: number
+  failed: number
+  retries: number
+  staleConfirmations: number
+  durationMs: number
+  bytes: number
+  images: number
+}
+
+export interface ExportLog {
+  generatedAt: string
+  scope: ExportScope
+  options: ExportOptions
+  fileName: string
+  pages: number
+  totals: ExportTotals
+  restoreWarnings: string[]
+  records: CaptureRecord[]
+}
+
 export interface ExportResult {
   fileName: string
   pages: number
   errors: string[]
+  warnings: string[]
+  totals: ExportTotals
+  log: ExportLog
 }
 
-type Img = { url: string; width: number; height: number }
+/** Resolución de las miniaturas impresas (la imagen principal conserva la resolución completa). */
+const THUMB_DPI = 200
 
 const W = 297
 const M = 12
@@ -66,8 +103,6 @@ const FOOTER_Y = 201
 const RIGHT_X = 200
 const RIGHT_W = W - M - RIGHT_X
 const LEFT_W = 176
-const SCENE_SCALE = 1.6
-const PLAN_SCALE = 2
 const INK: [number, number, number] = [30, 41, 59]
 const MUTED: [number, number, number] = [100, 116, 139]
 const ACCENT: [number, number, number] = [15, 23, 42]
@@ -89,8 +124,15 @@ interface Entry {
   group: 'cover' | 'section' | 'separator'
 }
 
-/** Ajusta una imagen dentro de un recuadro conservando la proporción. Devuelve el tamaño usado. */
-function placeImage(doc: jsPDF, img: Img, x: number, y: number, maxW: number, maxH: number): { w: number; h: number } {
+/** Miniaturas ya reducidas, por imagen y ancho en píxeles (una misma miniatura se incrusta una sola vez). */
+type ThumbCache = Map<string, { url: string; width: number; height: number }>
+
+/**
+ * Ajusta una imagen dentro de un recuadro conservando la proporción. Devuelve el tamaño usado.
+ * Con `thumb`, la imagen se reduce a la resolución que necesita su tamaño impreso (THUMB_DPI). El alias hace que
+ * jsPDF incruste una sola vez la misma imagen aunque aparezca en varias páginas.
+ */
+async function placeImage(doc: jsPDF, img: Img, x: number, y: number, maxW: number, maxH: number, thumb?: ThumbCache): Promise<{ w: number; h: number }> {
   const ar = img.width / img.height
   let w = maxW
   let h = w / ar
@@ -98,7 +140,18 @@ function placeImage(doc: jsPDF, img: Img, x: number, y: number, maxW: number, ma
     h = maxH
     w = h * ar
   }
-  doc.addImage(img.url, 'JPEG', x, y, w, h, undefined, 'FAST')
+  if (thumb) {
+    const px = Math.ceil((w / 25.4) * THUMB_DPI)
+    const alias = `${img.key}@${px}`
+    let small = thumb.get(alias)
+    if (!small) {
+      small = await downscale(img.url, img.width, img.height, px)
+      thumb.set(alias, small)
+    }
+    doc.addImage(small.url, 'JPEG', x, y, w, h, alias, 'FAST')
+  } else {
+    doc.addImage(img.url, 'JPEG', x, y, w, h, img.key, 'FAST')
+  }
   return { w, h }
 }
 
@@ -222,20 +275,49 @@ function writeFacts(doc: jsPDF, facts: SectionFacts, title: string, kicker: stri
   return y
 }
 
-/** Genera el dossier, lo guarda como archivo y restaura el estado de la aplicación. */
+/** Genera el dossier, lo guarda como archivo y restaura el estado de la aplicación (siempre, en `finally`). */
 export async function runPdfExport(params: {
   state: ProjectState
   scope: ExportScope
   driver: ExportDriver
+  options: ExportOptions
   onProgress: (p: ExportProgress) => void
+  signal?: AbortSignal
 }): Promise<ExportResult> {
-  const { state, scope, driver, onProgress } = params
+  // Finalización, cancelación, error de captura, plazo vencido o error del PDF: el estado del usuario vuelve
+  // siempre (try/finally en runWithRestore).
+  return runWithRestore(
+    params.driver,
+    params.signal,
+    (original, session) => buildDossier({ ...params, original, session }),
+    (result, restoreWarnings) => {
+      if (!result) return
+      result.warnings.push(...restoreWarnings)
+      result.log.restoreWarnings = restoreWarnings
+    },
+  )
+}
+
+async function buildDossier(params: {
+  state: ProjectState
+  scope: ExportScope
+  options: ExportOptions
+  onProgress: (p: ExportProgress) => void
+  signal?: AbortSignal
+  original: ExportState
+  session: CaptureSession
+}): Promise<ExportResult> {
+  const { state, scope, options, onProgress, original, session } = params
+  const t0 = performance.now()
   const scenarios: ScenarioId[] = scope === 'both' ? ['A', 'B'] : [scope]
-  const original = driver.snapshot()
   const errors: string[] = []
   const entries: Entry[] = []
   /** Terreno de cada página (índice = número de página - 1); null en portada e índice. */
   const pageScenario: (ScenarioId | null)[] = []
+  const thumbs: ThumbCache = new Map()
+  const checkCancel = () => {
+    if (params.signal?.aborted) throw new CaptureAbort()
+  }
 
   // Secciones aplicables por terreno, y número total de capturas para la barra de progreso.
   const plan: { scenario: ScenarioId; section: ExportSection }[] = []
@@ -256,34 +338,39 @@ export async function runPdfExport(params: {
   }
   pageScenario.push(null) // portada
 
-  const captureOne = async (spec: CaptureSpec, scenarioId: ScenarioId, label: string): Promise<Img | string> => {
-    try {
-      await driver.apply({
-        scenarioId,
-        view: spec.view === '2d' ? '2d' : '3d',
-        preset: spec.preset ?? 'complex',
-        night: spec.night ?? false,
-        selected: null,
-        showMeasures: true,
-        showInfo: false,
-        quinchoMode: spec.quinchoMode ?? 'reunion',
-        rainLevel: spec.rain?.level ?? 'none',
-        rainDepth: 60,
-        rainImproved: spec.rain?.improved ?? false,
-        rainLayer: spec.rain?.layer ?? false,
-        rainFlow: true,
-        rainStage: 5,
-        rainPanelOpen: false,
-        floorView: spec.floor ?? 'all',
-        hideRoof: spec.hideRoof ?? false,
-      })
-      if (spec.view === '2d') return await driver.grabPlan(PLAN_SCALE)
-      return await composeLabels(await driver.grabScene(SCENE_SCALE))
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      errors.push(`${label}: ${msg}`)
-      return `Captura no disponible (${msg}).`
+  /** Estado visual que pide una captura: lo indicado por la sección; el resto, como lo tenía el usuario. */
+  const expectedFor = (spec: CaptureSpec, scenarioId: ScenarioId): VisualState => {
+    const rainLevel = spec.rain?.level ?? 'none'
+    return {
+      ...visualOf(original),
+      scenarioId,
+      view: spec.view,
+      preset: spec.view === '3d' ? (spec.preset ?? 'complex') : null,
+      night: spec.night ?? false,
+      floorView: spec.floor ?? 'all',
+      hideRoof: spec.hideRoof ?? false,
+      quinchoMode: spec.quinchoMode ?? 'reunion',
+      rainLevel,
+      rainDepth: 60,
+      rainImproved: spec.rain?.improved ?? false,
+      rainLayer: spec.rain?.layer ?? false,
+      rainFlow: true,
+      rainStage: 5,
+      showMeasures: options.measures,
+      // Los puntos «i» son de la interfaz: nunca van en las imágenes del PDF.
+      showInfo: false,
+      // Con lluvia intensa los quitasoles se cierran solos (temporal simulado).
+      umbrellaOpen: rainLevel === 'intense' ? original.umbrellaOpen.map(() => false) : [...original.umbrellaOpen],
     }
+  }
+
+  const captureOne = async (spec: CaptureSpec, scenarioId: ScenarioId, section: string): Promise<Img | string> => {
+    checkCancel()
+    const { img, record } = await session.capture(section, spec.label, expectedFor(spec, scenarioId))
+    if (img) return img
+    const msg = record.problems.join('; ')
+    errors.push(`${section} · ${spec.label}: ${msg}`)
+    return `Captura no disponible: ${msg}`
   }
 
   // Portada: vista aérea del primer terreno
@@ -305,7 +392,7 @@ export async function runPdfExport(params: {
   doc.text(`Generado el ${dateLabel()}`, M, 86)
   textBlock(doc, `${DISCLAIMER} Las dimensiones y la información corresponden al estado actual del proyecto y pueden cambiar.`, M, 104, 100, 9, 'italic', STATUS_COLOR.pendiente)
   if (typeof cover === 'string') placeholder(doc, 120, 36, 165, 110, cover)
-  else placeImage(doc, cover, 120, 36, 165, 120)
+  else await placeImage(doc, cover, 120, 36, 165, 120)
 
   let index = 0
   for (const sc of scenarios) {
@@ -339,25 +426,26 @@ export async function runPdfExport(params: {
       const images: (Img | string)[] = []
       for (const spec of captures) {
         step(`${sceneInfo.name} · ${section.title}: ${spec.label}`)
-        images.push(await captureOne(spec, sc, `${section.title} (${sc}) · ${spec.label}`))
+        images.push(await captureOne(spec, sc, `${section.title} (${sc})`))
         done++
       }
       if (images.length) {
         const main = images[0]
         let imgBottom = CONTENT_TOP + 90
         if (typeof main === 'string') placeholder(doc, M, CONTENT_TOP, LEFT_W, 90, main)
-        else imgBottom = CONTENT_TOP + placeImage(doc, main, M, CONTENT_TOP, LEFT_W, 104).h
+        else imgBottom = CONTENT_TOP + (await placeImage(doc, main, M, CONTENT_TOP, LEFT_W, 104)).h
         const rest = images.slice(1)
         if (rest.length) {
           const gap = 4
           const y0 = imgBottom + 5
           const maxH = Math.max(20, FOOTER_Y - 12 - y0)
           const cellW = (LEFT_W - gap * (rest.length - 1)) / rest.length
-          rest.forEach((im, i) => {
+          for (let i = 0; i < rest.length; i++) {
+            const im = rest[i]
             const x = M + i * (cellW + gap)
             if (typeof im === 'string') placeholder(doc, x, y0, cellW, Math.min(maxH, 40), im)
-            else placeImage(doc, im, x, y0, cellW, maxH)
-          })
+            else await placeImage(doc, im, x, y0, cellW, maxH, thumbs)
+          }
         }
         doc.setFont('helvetica', 'italic')
         doc.setFontSize(7)
@@ -367,6 +455,7 @@ export async function runPdfExport(params: {
       writeFacts(doc, facts, section.title, kicker, newPage, CONTENT_TOP)
     }
   }
+  checkCancel()
 
   // Índice: se insertan páginas tras la portada; el contenido se desplaza y las páginas se corrigen.
   step('Armando índice y pie de página')
@@ -449,24 +538,37 @@ export async function runPdfExport(params: {
 
   onProgress({ value: 1, message: 'Guardando archivo' })
   const scopeLabel = scope === 'both' ? 'ambos-terrenos' : scope === 'A' ? 'media-hectarea' : 'una-hectarea'
-  const fileName = `mi-parcela-${scopeLabel}-${new Date().toISOString().slice(0, 10)}.pdf`
-  doc.save(fileName)
-  await driver.restore(original)
-  return { fileName, pages: total, errors }
+  const baseName = `mi-parcela-${scopeLabel}-${new Date().toISOString().slice(0, 10)}`
+  const fileName = `${baseName}.pdf`
+  const blob = doc.output('blob')
+  download(blob, fileName)
+
+  const records = session.records
+  const totals: ExportTotals = {
+    captures: records.length,
+    correct: records.filter((r) => r.result === 'correcta').length,
+    reused: records.filter((r) => r.result === 'reutilizada').length,
+    failed: records.filter((r) => r.result === 'error').length,
+    retries: records.reduce((n, r) => n + Math.max(0, r.attempts.length - 1), 0),
+    staleConfirmations: session.staleConfirmations,
+    durationMs: Math.round(performance.now() - t0),
+    bytes: blob.size,
+    images: new Set(records.filter((r) => r.result !== 'error').map((r) => r.reusedFrom ?? r.requestId)).size,
+  }
+  const log: ExportLog = { generatedAt: new Date().toISOString(), scope, options, fileName, pages: total, totals, restoreWarnings: [], records }
+  if (options.log) download(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }), `${baseName}-registro-capturas.json`)
+  const warnings = records.flatMap((r) => r.warnings.filter((w) => w.startsWith('correcta tras')).map((w) => `${r.section} · ${r.label}: ${w}`))
+  return { fileName, pages: total, errors, warnings, totals, log }
 }
 
-/** Dibuja las cotas sobre la captura 3D y devuelve la imagen final. */
-async function composeLabels(grab: SceneGrab): Promise<Img> {
-  if (!grab.labels.length) return { url: grab.url, width: grab.width, height: grab.height }
-  const img = new Image()
-  img.src = grab.url
-  await img.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = grab.width
-  canvas.height = grab.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return { url: grab.url, width: grab.width, height: grab.height }
-  ctx.drawImage(img, 0, 0)
-  drawLabels(ctx, grab.labels, SCENE_SCALE)
-  return { url: canvas.toDataURL('image/jpeg', 0.9), width: grab.width, height: grab.height }
+/** Descarga un archivo generado en el navegador. */
+function download(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

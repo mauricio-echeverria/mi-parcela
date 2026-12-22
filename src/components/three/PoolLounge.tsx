@@ -6,6 +6,7 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { loungeWorld, type LoungeItem, type LoungeZone } from '../../logic/poolLounge'
 import { NightLight, useNightLevel } from './Lighting'
+import { reportMotion, useMotionId } from './motion'
 
 const FRAME = '#1f2326'
 const CUSHION = '#d9c8a6'
@@ -28,8 +29,11 @@ function M({ p, s, c, r, metalness = 0.1, rot }: { p: [number, number, number]; 
 function Lounger({ level, onClick }: { level: number; onClick: () => void }) {
   const back = useRef<THREE.Group>(null)
   const target = RECLINE_ANGLES[level % RECLINE_ANGLES.length]
+  const motion = useMotionId()
   useFrame((_, dt) => {
-    if (back.current) back.current.rotation.x += (target - back.current.rotation.x) * Math.min(1, dt * 5)
+    if (!back.current) return
+    back.current.rotation.x += (target - back.current.rotation.x) * Math.min(1, dt * 5)
+    reportMotion(motion, 'reposera', target - back.current.rotation.x)
   })
   return (
     <group onClick={(e) => { e.stopPropagation(); onClick() }}>
@@ -52,6 +56,7 @@ function Lounger({ level, onClick }: { level: number; onClick: () => void }) {
 /** Quitasol de 3 m: poste, plato y tela que se abre (radio 1,5 m) o se cierra (espiga). */
 function Umbrella({ open, onClick }: { open: boolean; onClick: () => void }) {
   const canopy = useRef<THREE.Group>(null)
+  const motion = useMotionId()
   useFrame((_, dt) => {
     const g = canopy.current
     if (!g) return
@@ -61,6 +66,7 @@ function Umbrella({ open, onClick }: { open: boolean; onClick: () => void }) {
     g.scale.x += (sxz - g.scale.x) * k
     g.scale.z += (sxz - g.scale.z) * k
     g.scale.y += (sy - g.scale.y) * k
+    reportMotion(motion, 'quitasol', Math.abs(sxz - g.scale.x) + Math.abs(sy - g.scale.y))
   })
   return (
     <group onClick={(e) => { e.stopPropagation(); onClick() }}>

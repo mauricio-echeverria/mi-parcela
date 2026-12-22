@@ -24,7 +24,8 @@ Las reglas de cómo tratar estos estados están en [AGENTS.md](AGENTS.md), secci
 | Sin dimensiones definitivas | No fijar dimensiones definitivas sin autorización del propietario. |
 | Sin modificaciones adicionales | Implementar solo lo solicitado. |
 | Distribuciones independientes por terreno | Compartir componentes no implica compartir posiciones, orientaciones ni distribuciones. Cada terreno (A y B) tiene su propia distribución, pensada para sus dimensiones. No replicar coordenadas de A en B ni usar posiciones proporcionales como único criterio. Validar cada terreno por separado. Ver AGENTS.md, sección 4.1. |
-| Verificación | `npm run typecheck`, `npm run build` y validaciones visuales de ambos escenarios. |
+| Captura del PDF por confirmación | Ninguna imagen del PDF se captura por tiempo transcurrido. Cada captura es una solicitud con identificador que la escena confirma después de dibujar el estado y la cámara pedidos. Una orden explícita de cámara prevalece sobre la cámara guardada. Las capturas fallidas se informan, no se sustituyen. Aprobado por el propietario (Fase 1 de la auditoría del PDF, diciembre de 2026). Ver AGENTS.md, sección 4.4. |
+| Verificación | `npm run typecheck`, `npm run build`, `npm test` (exportación PDF) y validaciones visuales de ambos escenarios. |
 
 ## Confirmado
 

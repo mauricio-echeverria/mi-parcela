@@ -4,12 +4,28 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+### Exportación PDF: sincronización determinista de capturas (Fase 1)
+- Cada captura es una solicitud con identificador único. La escena 3D (`CaptureSync`) o el plano 2D la confirman solo cuando el render coincide con el estado pedido durante 3 cuadros seguidos. Se comprueban terreno, distribución, vista, cámara (posición, objetivo, orientación), piso, cubierta, día/noche, lluvia, capas de drenaje, estación, calidad, cotas, puntos «i» y animaciones. Se eliminaron las esperas por tiempo fijo.
+- La cámara pedida por la exportación prevalece sobre la cámara guardada del terreno (`cameraCommand.ts`), también tras pasar de 2D a 3D, cambiar de terreno o de piso, o volver a montar la escena. Corrige las capturas congeladas de la auditoría (conjunto, terraza, acceso vehicular, estacionamiento, cierre, drenaje).
+- Validación de imágenes: detecta imágenes vacías, congeladas y duplicadas no intencionales. Las escenas nocturnas oscuras con luces se aceptan. Para decidir si dos imágenes son iguales se comparan la luminancia y el color. Hace un reintento controlado y, si falla otra vez, muestra un error explícito en el PDF, sin sustituir la imagen.
+- Restauración en `finally` del terreno, la vista, la iluminación, la cámara y la memoria de cámaras al terminar, cancelar o fallar. Nuevo botón Cancelar en el diálogo.
+- Registro técnico opcional en JSON por captura.
+- Optimización:
+  - renderizado bajo demanda durante la exportación;
+  - miniaturas reducidas a 200 ppp;
+  - solicitudes idénticas reutilizadas e incrustadas una sola vez;
+  - cotas fuera de cuadro o detrás de la cámara descartadas.
+- Las cotas en las imágenes siguen la preferencia de la barra y se pueden cambiar en el diálogo.
+- Se corrigió una pérdida preexistente de etiquetas de cotas 3D tras exportar.
+- Pruebas automatizadas con `npm test` (`tests/export/`).
+- Sin cambios en el diseño editorial del PDF, en las construcciones ni en las distribuciones.
+
 ### Controles de medidas y puntos de información (barra superior)
 - Los botones «Mostrar medidas» y «Puntos de información» pasan a ser iconos compactos (regla e «i») con estado activo e inactivo diferenciado.
 - Medidas: al desactivarlas desaparecen todas las mediciones visuales de la escena (etiquetas, líneas y cotas), también las de la cerca vehicular, y las cotas del plano 2D.
 - Puntos de información: al desactivarlos desaparecen todos los puntos «i» del 3D. Se corrigió el punto de la cerca interior de vehículos, que no respondía al interruptor.
 - Preferencias guardadas en `localStorage` (`miParcela.medidas`, `miParcela.puntosInfo`). Por defecto, ambas activadas. Los parámetros de URL `medidas=0` e `info=0` tienen prioridad.
-- Sin cambios en la cámara, en los datos del panel lateral, en los cálculos ni en las construcciones. El PDF sigue incluyendo las medidas aunque el interruptor esté apagado.
+- Sin cambios en la cámara, en los datos del panel lateral, en los cálculos ni en las construcciones. En el PDF, las cotas siguen la opción «Cotas en las imágenes» del diálogo, que por defecto toma esta preferencia.
 
 ### Agua de la piscina: material, movimiento y lluvia (propuesta provisional)
 - Nuevo componente `PoolWater` (`src/components/three/PoolWater.tsx`) y mapas procedurales teselables (`waterTextures.ts`): normales de ondulación, cáusticas, baldosas y halo de luminarias. Sin archivos externos ni dependencias nuevas.

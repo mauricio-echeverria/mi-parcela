@@ -33,7 +33,10 @@ import type { ElementId, ProjectState, ScenarioId, ViewMode } from '../../types'
 import { computeFenceInfo, computePropertyInfo, fenceInfoCard, parkingDetailCards, quinchoInfoCard, type Card, type Measure, type Selectable } from '../../logic/info'
 import { InfoPoint, type InfoCardData } from './InfoPoint'
 import { DrainageElements, FlowArrows, RainSheet, drainageInfoPoints } from './Drainage3D'
-import { captureBridge } from '../../export/capture'
+import { captureBridge, type LabelPx } from '../../export/capture'
+import { readinessProblems, SETTLED_FRAMES, type CameraPose, type SceneReport, type VisualState } from '../../export/protocol'
+import { cameraMemory, constrainToOrbit, decideCamera, orbitLimits, type CameraCommand } from './cameraCommand'
+import { busyMotions, reportMotion, useMotionId } from './motion'
 import type { RainLevelId, SimResult } from '../../logic/drainage'
 import { CameraNavigator, createFocusLink, type FocusHit, type FocusLink } from './CameraNavigator'
 import { FEATURES } from '../../config/features'
@@ -117,7 +120,16 @@ interface Props {
   focusNonce: number
   /** Restaura la cámara al último preset (tecla R). */
   onRestore: () => void
+  /** Exportación PDF: id de la solicitud de captura aplicada en este render (null fuera de la exportación). */
+  captureToken?: string | null
+  /** Exportación en curso: renderizado bajo demanda y navegación bloqueada. */
+  exporting?: boolean
+  /** Parámetros de lluvia tal como los pidió la exportación (la escena recibe la etapa ya acotada). */
+  captureMeta?: { rainDepth: number; rainStage: number }
 }
+
+/** Renderizado durante la exportación: bajo demanda (por defecto) o continuo (?exportRender=continuo, para comparar). */
+const EXPORT_FRAMELOOP: 'demand' | 'always' = new URLSearchParams(window.location.search).get('exportRender') === 'continuo' ? 'always' : 'demand'
 
 /** Manejador de clic que selecciona un elemento sin propagar el evento a los de debajo. */
 const pickHandler = (fn: (s: Selectable | null) => void, s: Selectable) => (e: { stopPropagation: () => void }) => {
@@ -156,7 +168,7 @@ function Measures({ measures }: { measures: Measure[] }) {
             {tick(m.a, 'a')}
             {tick(m.b, 'b')}
             <Html position={[mx + off.x, 0.9, mz + off.z]} center>
-              <div className="pointer-events-none whitespace-nowrap rounded bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 shadow-sm">
+              <div data-capture="cota" className="pointer-events-none whitespace-nowrap rounded bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 shadow-sm">
                 {m.text}
               </div>
             </Html>
@@ -889,8 +901,11 @@ function BarField({ bars, height }: { bars: { x: number; z: number }[]; height: 
 function PoolDoor({ z0, width, height, open, onToggle, swing = -1 }: { z0: number; width: number; height: number; open: boolean; onToggle: () => void; /** Sentido del giro: -1 para la piscina; +1 abre hacia el lado opuesto. */ swing?: 1 | -1 }) {
   const ref = useRef<THREE.Group>(null)
   const target = open ? swing * (Math.PI / 2) * 0.92 : 0
+  const motion = useMotionId()
   useFrame((_, dt) => {
-    if (ref.current) ref.current.rotation.y += (target - ref.current.rotation.y) * Math.min(1, dt * 4)
+    if (!ref.current) return
+    ref.current.rotation.y += (target - ref.current.rotation.y) * Math.min(1, dt * 4)
+    reportMotion(motion, 'puerta', target - ref.current.rotation.y)
   })
   const n = Math.round(width / 0.12)
   const bars = Array.from({ length: n }, (_, k) => ((k + 0.5) * width) / n)
@@ -1782,8 +1797,11 @@ function ToolDoorLeaf({ hingeX, z, y0, leafW, height, dir, open, onToggle }: { h
   const ref = useRef<THREE.Group>(null)
   // Abre hacia fuera (hacia +z): la bisagra izquierda gira en un sentido y la derecha en el contrario.
   const target = open ? -dir * (Math.PI / 2) * 0.92 : 0
+  const motion = useMotionId()
   useFrame((_, dt) => {
-    if (ref.current) ref.current.rotation.y += (target - ref.current.rotation.y) * Math.min(1, dt * 4)
+    if (!ref.current) return
+    ref.current.rotation.y += (target - ref.current.rotation.y) * Math.min(1, dt * 4)
+    reportMotion(motion, 'puerta de la bodega', target - ref.current.rotation.y)
   })
   return (
     <group ref={ref} position={[hingeX, y0, z]} onClick={(e) => { e.stopPropagation(); onToggle() }}>
@@ -2691,106 +2709,184 @@ function presetCamera(preset: CameraPreset, state: ProjectState, scenarioId: Sce
   }
 }
 
+/** Controles de órbita (drei) tal como los usa la escena. */
+interface OrbitLike {
+  target: THREE.Vector3
+  update: () => void
+  enableDamping: boolean
+}
+
+/** Cámara de un preset en coordenadas del mundo (null si el preset no tiene posición fija, p. ej. «libre»). */
+function presetWorldPose(preset: CameraPreset, state: ProjectState, scenarioId: ScenarioId): CameraPose | null {
+  const cam = presetCamera(preset, state, scenarioId)
+  if (!cam) return null
+  return { pos: toWorldCam(cam.pos), target: toWorldCam(cam.target), up: cam.up ? toWorldCam(cam.up) : [0, 1, 0] }
+}
+
+/** Cámara que se obtiene al colocar el preset con los controles de órbita (límites de ángulo y distancia). */
+function expectedPresetPose(preset: CameraPreset, state: ProjectState, scenarioId: ScenarioId): CameraPose | null {
+  const pose = presetWorldPose(preset, state, scenarioId)
+  const sc = state.scenarios[scenarioId]
+  return pose ? constrainToOrbit(pose, orbitLimits(Math.max(sc.width, sc.depth))) : null
+}
+
 /**
- * Captura para exportación: renderiza a una escala mayor y devuelve la imagen junto con las cotas
- * proyectadas a píxeles (son HTML en la escena y no entran en el canvas). No cambia la cámara ni el estado.
+ * Coloca la cámara de forma inmediata y exacta. Se anula antes la inercia de OrbitControls: con el
+ * amortiguamiento activo, un giro pendiente del usuario seguiría moviendo la cámara después de colocarla.
  */
-function CaptureHook({ measures }: { measures: Measure[] }) {
+function placeCamera(camera: THREE.Camera, controls: OrbitLike, pose: CameraPose) {
+  const damping = controls.enableDamping
+  controls.enableDamping = false
+  controls.update()
+  camera.position.set(...pose.pos)
+  camera.up.set(...pose.up)
+  controls.target.set(...pose.target)
+  controls.update()
+  controls.enableDamping = damping
+  if (camera instanceof THREE.PerspectiveCamera) camera.updateProjectionMatrix()
+}
+
+/** Última cámara de cada terreno y última orden aplicada: viven fuera del componente (ver cameraCommand.ts). */
+const savedCameras = cameraMemory.saved
+
+function CameraRig({ state, scenarioId, preset, nonce }: { state: ProjectState; scenarioId: ScenarioId; preset: CameraPreset; nonce: number }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
+  useEffect(() => {
+    // Una orden nueva coloca siempre la cámara del preset (también al volver de 2D y en el PDF); la misma
+    // orden (cambio solo de terreno o escena montada de nuevo) restaura la cámara guardada del terreno.
+    // Sin controles todavía (primer render tras montar) se espera: la orden no se consume.
+    const incoming: CameraCommand = { preset, nonce }
+    const action = decideCamera(cameraMemory.lastApplied, incoming, Boolean(controls), Boolean(savedCameras[scenarioId]))
+    if (action === 'wait' || !controls) return
+    cameraMemory.lastApplied = incoming
+    if (action === 'restore') placeCamera(camera, controls, savedCameras[scenarioId]!)
+    else {
+      const pose = presetWorldPose(preset, state, scenarioId)
+      if (pose) placeCamera(camera, controls, pose)
+    }
+    // Guarda la cámara del terreno que se abandona (también al desmontar la escena).
+    return () => {
+      savedCameras[scenarioId] = {
+        pos: camera.position.toArray() as V3,
+        target: controls.target.toArray() as V3,
+        up: camera.up.toArray() as V3,
+      }
+    }
+    // Solo se reaplica al cambiar de preset, al pulsarlo de nuevo, al cambiar de terreno o al montar los controles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, nonce, scenarioId, camera, controls])
+  return null
+}
+
+/**
+ * Sincronización con la exportación PDF (ver AGENTS.md, «Arquitectura de captura del PDF»).
+ * Cada cuadro, mientras haya una solicitud activa con el mismo id que recibió esta escena en sus props, compara
+ * el estado aplicado y dibujado (terreno, distribución, cámara, piso, cubierta, día/noche, lluvia, capas,
+ * estación, calidad, cotas, puntos «i», animaciones) con lo solicitado. Confirma solo tras varios cuadros
+ * seguidos correctos. La captura vuelve a verificar en el mismo instante en que lee el lienzo.
+ */
+function CaptureSync({ token, visual, measures, state, scenarioId }: { token: string | null; visual: VisualState; measures: Measure[]; state: ProjectState; scenarioId: ScenarioId }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const camera = useThree((s) => s.camera)
-  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null
+  const controls = useThree((s) => s.controls) as unknown as OrbitLike | null
+  const invalidate = useThree((s) => s.invalidate)
+  const level = useNightLevel()
+  const settled = useRef(0)
+  // Props del último render confirmado por React (el bucle de cuadros y la captura leen esto, no el estado de la app).
+  const live = useRef({ token, visual, measures, state, scenarioId })
+  useLayoutEffect(() => {
+    live.current = { token, visual, measures, state, scenarioId }
+    settled.current = 0
+    if (token) invalidate()
+  })
+
+  const inspect = (): SceneReport => {
+    const l = live.current
+    const root = gl.domElement.parentElement?.parentElement ?? gl.domElement
+    const target = controls ? (controls.target.toArray() as V3) : ([Number.NaN, Number.NaN, Number.NaN] as V3)
+    return {
+      requestId: l.token ?? '',
+      kind: '3d',
+      state: l.visual,
+      camera: {
+        expected: l.visual.preset ? expectedPresetPose(l.visual.preset as CameraPreset, l.state, l.scenarioId) : null,
+        effective: { pos: camera.position.toArray() as V3, target, up: camera.up.toArray() as V3 },
+        forward: camera.getWorldDirection(new THREE.Vector3()).toArray() as V3,
+      },
+      nightLevel: level.current,
+      busy: busyMotions(),
+      measureLabels: root.querySelectorAll('[data-capture="cota"]').length,
+      measuresExpected: l.measures.length,
+      infoPoints: root.querySelectorAll('[data-capture="info"]').length,
+      framesSettled: settled.current,
+    }
+  }
+
+  useFrame(() => {
+    const ch = captureBridge.channel
+    const cur = ch.current
+    if (!cur || cur.id !== live.current.token) {
+      settled.current = 0
+      return
+    }
+    const report = inspect()
+    const problems = readinessProblems(cur.expected, cur.id, report)
+    ch.progress(cur.id, problems)
+    settled.current = problems.length ? 0 : settled.current + 1
+    if (settled.current >= SETTLED_FRAMES) ch.confirm({ ...report, framesSettled: settled.current })
+    // Con renderizado bajo demanda, la escena sigue dibujando mientras la solicitud no esté confirmada.
+    else invalidate()
+  })
+
   useEffect(() => {
     captureBridge.camera = {
       get: () => ({ pos: camera.position.toArray(), target: controls ? controls.target.toArray() : [0, 0, 0], up: camera.up.toArray() }),
       set: (s) => {
-        camera.position.fromArray(s.pos)
-        camera.up.fromArray(s.up)
-        if (controls) {
-          controls.target.fromArray(s.target)
-          controls.update()
-        }
-        camera.updateProjectionMatrix()
+        if (controls) placeCamera(camera, controls, { pos: s.pos as V3, target: s.target as V3, up: s.up as V3 })
+        invalidate()
       },
     }
-    return () => {
-      captureBridge.camera = null
-    }
-  }, [camera, controls])
-  useEffect(() => {
-    captureBridge.grab = (scale: number) => {
+    captureBridge.grab = (scale: number, requestId: string) => {
+      // Solo se captura la solicitud que esta escena tiene aplicada.
+      if (live.current.token !== requestId) return null
       const prev = gl.getPixelRatio()
       gl.setPixelRatio(scale)
       gl.render(scene, camera)
       const width = gl.domElement.width
       const height = gl.domElement.height
       const url = gl.domElement.toDataURL('image/jpeg', 0.9)
-      const labels = measures.map((m) => {
+      const report = inspect()
+      // Cotas: se descartan las que quedan detrás de la cámara, fuera del cuadro o demasiado lejos para una vista
+      // cercana (en un primer plano, la cota de un lindero a 50 m aparecería flotando en el horizonte).
+      const reach = controls ? camera.position.distanceTo(controls.target) : 50
+      const maxDist = Math.max(25, reach * 3)
+      const labels: LabelPx[] = []
+      let dropped = 0
+      const pc = camera as THREE.PerspectiveCamera
+      for (const m of live.current.measures) {
         const off = labelOffsetPlan(m.side)
-        const v = new THREE.Vector3(...toWorldCam([(m.a.x + m.b.x) / 2 + off.x, 0.9, (m.a.z + m.b.z) / 2 + off.z]))
-        v.project(camera)
-        return { text: m.text, x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height }
-      })
+        const world = new THREE.Vector3(...toWorldCam([(m.a.x + m.b.x) / 2 + off.x, 0.9, (m.a.z + m.b.z) / 2 + off.z]))
+        const inView = world.clone().applyMatrix4(camera.matrixWorldInverse)
+        const ndc = world.clone().project(camera)
+        if (inView.z > -(pc.near ?? 0.1) || world.distanceTo(camera.position) > maxDist || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) {
+          dropped++
+          continue
+        }
+        labels.push({ text: m.text, x: ((ndc.x + 1) / 2) * width, y: ((1 - ndc.y) / 2) * height })
+      }
       gl.setPixelRatio(prev)
       gl.render(scene, camera)
-      return { url, width, height, labels }
+      return { url, width, height, labels, dropped, report: { ...report, framesSettled: settled.current } }
     }
     return () => {
       captureBridge.grab = null
+      captureBridge.camera = null
     }
-  }, [gl, scene, camera, measures])
-  return null
-}
-
-/** Última posición de cámara de cada terreno. Vive fuera del componente para sobrevivir a cambios de vista. */
-const savedCameras: Partial<Record<ScenarioId, { pos: V3; target: V3; up: V3 }>> = {}
-
-function CameraRig({ state, scenarioId, preset, nonce }: { state: ProjectState; scenarioId: ScenarioId; preset: CameraPreset; nonce: number }) {
-  const camera = useThree((s) => s.camera)
-  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null
-  const lastCommand = useRef<{ preset: CameraPreset; nonce: number } | null>(null)
-  useEffect(() => {
-    // Un cambio solo de terreno restaura la cámara guardada de ese terreno; un preset o R la reaplica.
-    const sameCommand = lastCommand.current?.preset === preset && lastCommand.current?.nonce === nonce
-    lastCommand.current = { preset, nonce }
-    const saved = savedCameras[scenarioId]
-    if (sameCommand && saved && controls) {
-      camera.position.set(...saved.pos)
-      camera.up.set(...saved.up)
-      controls.target.set(...saved.target)
-      controls.update()
-      camera.updateProjectionMatrix()
-      return () => rememberCamera(scenarioId)
-    }
-    const cam = presetCamera(preset, state, scenarioId)
-    if (cam) {
-      const pos = toWorldCam(cam.pos)
-      const tgt = toWorldCam(cam.target)
-      camera.position.set(...pos)
-      // El norte del plano es -z en el mundo espejado; en vista cenital se fija como 'arriba' de la pantalla.
-      camera.up.set(...(cam.up ? toWorldCam(cam.up) : ([0, 1, 0] as V3)))
-      if (controls) {
-        controls.target.set(...tgt)
-        controls.update()
-      } else {
-        camera.lookAt(...tgt)
-      }
-      camera.updateProjectionMatrix()
-    }
-    return () => rememberCamera(scenarioId)
-    // Solo se reaplica al cambiar de preset, al pulsarlo de nuevo o al cambiar de terreno.
+    // inspect lee refs; se registra de nuevo solo si cambian el renderizador, la cámara o los controles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preset, nonce, scenarioId, camera, controls])
-
-  // Guarda la cámara del terreno que se abandona (también al desmontar la escena).
-  function rememberCamera(id: ScenarioId) {
-    if (!controls) return
-    savedCameras[id] = {
-      pos: camera.position.toArray() as V3,
-      target: controls.target.toArray() as V3,
-      up: camera.up.toArray() as V3,
-    }
-  }
+  }, [gl, scene, camera, controls, invalidate])
   return null
 }
 
@@ -2798,7 +2894,7 @@ function CameraRig({ state, scenarioId, preset, nonce }: { state: ProjectState; 
 // Escena
 // ---------------------------------------------------------------------------
 
-export function Scene({ state, scenarioId, view, night, preset, nonce, measures, showMeasures, showInfo, onSelect, poolDoorOpen, onTogglePoolDoor, toolDoorOpen, onToggleToolDoor, floorView = 'all', hideRoof = false, season = 'verano', quality = 'medio', vehicleDoorOpen = false, onToggleVehicleDoor = () => {}, loungeRecline = [0, 0, 0, 0], umbrellaOpen = [true, true], onToggleRecline = () => {}, onToggleUmbrella = () => {}, quinchoMode, selected, focusNonce, onRestore, rain, rainLevel = 'none', rainStage, rainLayer, rainFlow, drainageImproved }: Props) {
+export function Scene({ state, scenarioId, view, night, preset, nonce, measures, showMeasures, showInfo, onSelect, poolDoorOpen, onTogglePoolDoor, toolDoorOpen, onToggleToolDoor, floorView = 'all', hideRoof = false, season = 'verano', quality = 'medio', vehicleDoorOpen = false, onToggleVehicleDoor = () => {}, loungeRecline = [0, 0, 0, 0], umbrellaOpen = [true, true], onToggleRecline = () => {}, onToggleUmbrella = () => {}, quinchoMode, selected, focusNonce, onRestore, rain, rainLevel = 'none', rainStage, rainLayer, rainFlow, drainageImproved, captureToken = null, exporting = false, captureMeta }: Props) {
   const [link] = useState<FocusLink>(createFocusLink)
   const sc = state.scenarios[scenarioId]
   const fenceCardData = useMemo(() => fenceInfoCard(computeFenceInfo(state, scenarioId)), [state, scenarioId])
@@ -2826,12 +2922,37 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
   // Nivel día/noche compartido: se anima dentro del Canvas sin reconstruir la escena.
   const [level] = useState<NightLevel>(() => ({ current: night ? 1 : 0 }))
   const sceneView = view === '3d' || view === 'interior'
+  // Límites de los controles de órbita: los mismos que usa la verificación de cámara de la exportación.
+  const orbit = orbitLimits(Math.max(sc.width, sc.depth))
+  // Estado visual que esta escena tiene aplicado (lo compara CaptureSync con la solicitud de la exportación).
+  const visual: VisualState = {
+    scenarioId,
+    distribution: state.distribution,
+    view: '3d',
+    preset,
+    floorView,
+    hideRoof,
+    night,
+    rainLevel,
+    rainDepth: captureMeta?.rainDepth ?? 0,
+    rainImproved: drainageImproved,
+    rainLayer,
+    rainFlow,
+    rainStage: captureMeta?.rainStage ?? rainStage,
+    season,
+    quality,
+    showMeasures,
+    showInfo,
+    quinchoMode,
+    umbrellaOpen,
+  }
 
   return (
     <Canvas
       shadows
       camera={{ fov: 45, near: 0.1, far: 2000 }}
       gl={{ antialias: true, preserveDrawingBuffer: true }}
+      frameloop={exporting ? EXPORT_FRAMELOOP : 'always'}
       style={{ background: bg }}
       onPointerMissed={() => onSelect(null)}
     >
@@ -2890,7 +3011,9 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
               <BotanicalCorner scenarioId={scenarioId} />
             </>
           )}
-          {showMeasures && <Measures measures={measures} />}
+          {/* Las etiquetas HTML de cota (drei) pueden perderse en la carrera de desmontaje del ciclo 3D → 2D → 3D de la
+              exportación: se vuelven a montar al entrar y al salir del modo exportación. */}
+          {showMeasures && <Measures key={exporting ? 'cotas-exportacion' : 'cotas'} measures={measures} />}
           {/* Drenaje: elementos propuestos (solo con mejoras) y simulación de lluvia (aparte del día y la noche) */}
           {drainageImproved && <DrainageElements state={state} scenarioId={scenarioId} />}
           {rain && <RainSheet sim={rain} stage={rainStage} layer={rainLayer} />}
@@ -2945,17 +3068,18 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
         </group>
 
         <CameraRig state={state} scenarioId={scenarioId} preset={preset} nonce={nonce} />
-        <CaptureHook measures={showMeasures ? measures : []} />
+        <CaptureSync token={captureToken} visual={visual} measures={showMeasures ? measures : []} state={state} scenarioId={scenarioId} />
         <OrbitControls
           makeDefault
           target={toWorldCam(target)}
-          maxPolarAngle={Math.PI / 2 - 0.02}
-          minDistance={0.6}
-          maxDistance={Math.max(sc.width, sc.depth) * 2.2}
+          minPolarAngle={orbit.minPolar}
+          maxPolarAngle={orbit.maxPolar}
+          minDistance={orbit.minDistance}
+          maxDistance={orbit.maxDistance}
           enableDamping
           dampingFactor={0.08}
         />
-        <CameraNavigator link={link} selected={selected} focusNonce={focusNonce} onSelect={onSelect} onRestore={onRestore} />
+        <CameraNavigator link={link} selected={selected} focusNonce={focusNonce} onSelect={onSelect} onRestore={onRestore} locked={exporting} />
       </NightLevelContext.Provider>
     </Canvas>
   )

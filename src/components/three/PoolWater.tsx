@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useNightLevel } from './Lighting'
+import { reportMotion, useMotionId } from './motion'
 import { getWaterTextures } from './waterTextures'
 import type { Quality } from '../../logic/vegetation'
 import type { RainLevelId } from '../../logic/drainage'
@@ -158,6 +159,7 @@ function causticFloorMaterial(map: THREE.Texture, opacity: number) {
 export function PoolWater({ water, lighting, lampColor, quality, rainLevel, sunDir }: Props) {
   const cfg = WATER_QUALITY[quality]
   const level = useNightLevel()
+  const motion = useMotionId()
   const { gl, scene } = useThree()
   const tex = useMemo(() => getWaterTextures(), [])
   // Se usan números (no el objeto) como dependencias: el objeto se recrea en cada render de la escena.
@@ -343,6 +345,7 @@ export function PoolWater({ water, lighting, lampColor, quality, rainLevel, sunD
     const t = state.clock.elapsedTime
     const k = level.current
     rainCur.current += (rainTarget - rainCur.current) * Math.min(1, dt * 1.5)
+    reportMotion(motion, 'lluvia sobre el agua', rainTarget - rainCur.current)
     const u = surfMat.uniforms
     u.uTime.value = t
     u.uNight.value = k

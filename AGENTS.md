@@ -63,6 +63,44 @@ Esas configuraciones viven en `ScenarioConfig` (`layout`, `vehicleGateX`, `pedes
 - El PDF es un anteproyecto conceptual: debe identificarse como tal en cada página y no incluir presupuestos ni precios.
 - Cada terreno se exporta con su propia distribución (sección 4.1).
 
+### 4.4 Arquitectura de captura del PDF (regla permanente)
+
+Ninguna imagen del PDF se captura por tiempo transcurrido. Cada captura es una **solicitud con identificador único** que la escena confirma después de dibujar el estado pedido.
+
+- **Flujo:**
+  1. La sesión (`src/export/session.ts`) abre la solicitud en el canal (`channel.ts`).
+  2. El driver (`driver.ts`) aplica el estado en la app con el id, en un solo render (`captureRequest`).
+  3. La escena 3D (`CaptureSync` en `Scene.tsx`) o el plano 2D (`Plan2D.tsx`) confirman.
+  4. La sesión captura y vuelve a verificar en ese mismo instante.
+  5. La sesión valida la imagen y la registra.
+- **La escena confirma solo cuando se cumplen todas estas condiciones** (`readinessProblems` en `protocol.ts`), durante `SETTLED_FRAMES` cuadros seguidos:
+  - Las props del render contienen el id de la solicitud activa. Una confirmación de otra solicitud se rechaza y se cuenta.
+  - Coinciden terreno, versión de distribución, vista, cámara, piso visible, cubierta, día/noche, lluvia, capas de drenaje, estación, calidad, cotas, puntos «i», modo del quincho y quitasoles.
+  - La cámara está en el preset: posición, objetivo, orientación y vector vertical, dentro de `CAMERA_TOLERANCE`.
+  - La pose esperada se calcula con `constrainToOrbit`, con los mismos límites (`orbitLimits`) que recibe `<OrbitControls>`. Así coincide con lo que la órbita permite realmente; por ejemplo, la vista superior queda inclinada 0,02 rad por el límite polar.
+  - El nivel día/noche llegó a su valor final.
+  - No queda ninguna animación en curso (`motion.ts`: puertas, quitasoles, reposeras, lluvia sobre el agua).
+  - Las cotas pedidas están presentes. En 2D se cuentan las cotas del SVG. En 3D se comprueba la lista de cotas del modelo; las etiquetas HTML (drei `<Html>`) se cuentan solo como información, porque se montan de forma asíncrona.
+- **Animaciones nuevas:** toda animación cuadro a cuadro que se agregue a la escena debe informar su avance con `reportMotion`. Si no lo hace, la exportación puede capturarla a medio camino.
+- **Cámara** (`cameraCommand.ts`):
+  - Una orden explícita (preset + nonce) prevalece siempre sobre la cámara guardada del terreno.
+  - La cámara guardada solo se restaura con la misma orden: cambio solo de terreno, o escena montada de nuevo.
+  - Sin controles de órbita todavía, la orden espera y no se consume.
+  - `placeCamera` anula la inercia de OrbitControls al colocar la cámara.
+- **El plazo (`CAPTURE_TIMEOUT_MS`) es solo un seguro.** Si vence, el intento falla. Se reintenta una vez con un id nuevo; si persiste, la captura queda como error explícito en el PDF y en el diálogo. **Prohibido** sustituirla por otra imagen o aumentar esperas fijas para «arreglar» una sincronización.
+- **Validación** (`validate.ts`):
+  - **Vacías:** se rechazan las imágenes uniformes y las diurnas casi negras. Una escena nocturna oscura con luces es válida.
+  - **Duplicados:** se rechazan si otra imagen es igual pero debería verse distinta (otra cámara, terreno, vista, día/noche o capa); si es la inmediatamente anterior, se informa como imagen congelada. Una solicitud idéntica a otra anterior se reutiliza sin volver a renderizar.
+  - **Qué es «la misma imagen»:** coinciden la huella de luminancia (hasta `DUPLICATE_BITS`) y la firma de color por bloques (hasta `COLOR_TOLERANCE`). La firma de color evita confundir una capa de color sobre un fondo de luminancia parecida, como el mapa de acumulación verde sobre el césped.
+  - **La misma cámara en el otro terreno** puede dar una imagen igual (interiores de la vivienda sin ventanas, como el walking closet). Se informa como diferencia sutil, no como error.
+- **Restauración:** `runWithRestore` (`orchestrate.ts`) restaura siempre, en `finally`, el estado, la cámara y la memoria de cámaras del usuario. Cubre la finalización correcta, la cancelación, los errores, el plazo vencido y los fallos del PDF. Si la app se vuelve a montar durante la exportación, se aborta.
+  - La restauración espera como máximo 30 s (`RESTORE_TIMEOUT_MS`) y no lanza errores; si no se confirma, lo informa como advertencia.
+  - Las cotas 3D se vuelven a montar al empezar y al terminar la exportación (`key` de `Measures`), para evitar la pérdida de etiquetas por la carrera de montaje de drei.
+- **Renderizado bajo demanda:** durante la exportación el lienzo se dibuja solo bajo demanda; `?exportRender=continuo` lo deja continuo para comparar. Las miniaturas se reducen a su tamaño impreso (200 ppp). Cada imagen se incrusta una sola vez.
+- **Cotas:** se descartan las que quedan detrás de la cámara, fuera del cuadro o demasiado lejos para una vista cercana. Por defecto, las cotas siguen la preferencia de la barra (botón Medidas), y se pueden cambiar en el diálogo.
+- **Registro técnico** (opción del diálogo, JSON): por captura, guarda el id, la sección, el terreno, la cámara esperada y la efectiva, los estados esperado y efectivo, la resolución, los tiempos de preparación y de captura, el resultado, los intentos y las huellas de imagen (SHA-256 y perceptual).
+- **Pruebas:** `npm test` (`tests/export/`, ejecutor nativo de Node ≥ 23.6) cubre la sincronización con render lento simulado, las confirmaciones antiguas, los plazos, los reintentos, la cancelación, la restauración, los duplicados, la transición 2D → 3D y las exportaciones consecutivas. Todo cambio en la captura debe mantenerlas en verde y validarse exportando A y B por separado.
+
 ## 5. Características actuales
 
 Son iniciales y pueden evolucionar. No tratarlas como definitivas salvo que aparezcan como confirmadas en `DESIGN_DECISIONS.md`.

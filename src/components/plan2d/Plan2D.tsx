@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { captureBridge, inspectPlanSvg } from '../../export/capture'
+import { readinessProblems } from '../../export/protocol'
 import {
   visibleElements,
   computeAccess,
@@ -40,6 +42,8 @@ interface Props {
   showMeasures: boolean
   selected: Selectable | null
   onSelect: (s: Selectable | null) => void
+  /** Exportación PDF: id de la solicitud de captura aplicada en este render (null fuera de la exportación). */
+  captureToken?: string | null
 }
 
 /** Margen alrededor del terreno, en metros, para cotas y textos. */
@@ -89,12 +93,30 @@ function labelOffset(side: Measure['side']): { x: number; z: number } {
   }
 }
 
-export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, selected, onSelect }: Props) {
+export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, selected, onSelect, captureToken = null }: Props) {
   const sc = state.scenarios[scenarioId]
   const shared = state.shared
   const W = sc.width
   const D = sc.depth
   const svgRef = useRef<SVGSVGElement>(null)
+
+  // Exportación PDF: confirma la solicitud cuando el SVG ya muestra el terreno, la distribución y las cotas pedidas.
+  useLayoutEffect(() => {
+    if (!captureToken) return
+    let raf = 0
+    const check = () => {
+      const ch = captureBridge.channel
+      const svg = svgRef.current
+      if (!svg || ch.current?.id !== captureToken) return
+      const report = inspectPlanSvg(svg, ch.current.expected)
+      const problems = readinessProblems(ch.current.expected, captureToken, report)
+      ch.progress(captureToken, problems)
+      if (problems.length) raf = requestAnimationFrame(check)
+      else ch.confirm(report)
+    }
+    raf = requestAnimationFrame(check)
+    return () => cancelAnimationFrame(raf)
+  })
   const [drag, setDrag] = useState<{ id: ElementId; grabX: number; grabZ: number } | null>(null)
   const [measure, setMeasure] = useState<{ a?: { x: number; z: number }; b?: { x: number; z: number } }>({})
   const [measuring, setMeasuring] = useState(false)
@@ -274,6 +296,11 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-[#f7f5ef]">
         <svg
           ref={svgRef}
+          data-capture-request={captureToken ?? undefined}
+          data-scenario={scenarioId}
+          data-distribution={state.distribution}
+          data-show-measures={showMeasures ? '1' : '0'}
+          data-measures-expected={showMeasures ? measures.length : 0}
           viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
           preserveAspectRatio="xMidYMid meet"
           className={`h-full w-full select-none ${measuring ? 'cursor-crosshair' : drag ? 'cursor-grabbing' : ''}`}
@@ -672,7 +699,7 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
                 const mx = (m.a.x + m.b.x) / 2
                 const mz = (m.a.z + m.b.z) / 2
                 return (
-                  <g key={`m-${m.id}`} style={{ pointerEvents: 'none' }} stroke={COLORS.dim} strokeWidth={0.12}>
+                  <g key={`m-${m.id}`} data-capture="cota" style={{ pointerEvents: 'none' }} stroke={COLORS.dim} strokeWidth={0.12}>
                     <line x1={m.a.x} y1={m.a.z} x2={m.b.x} y2={m.b.z} />
                     {horiz ? (
                       <>

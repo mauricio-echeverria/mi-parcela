@@ -78,9 +78,11 @@ interface NavigatorProps {
   onSelect: (s: Selectable | null) => void
   /** Restaura la cámara al último preset elegido (tecla R). */
   onRestore: () => void
+  /** Exportación PDF en curso: sin vuelos ni desplazamiento de teclado (la cámara la controla la exportación). */
+  locked?: boolean
 }
 
-export function CameraNavigator({ link, selected, focusNonce, onSelect, onRestore }: NavigatorProps) {
+export function CameraNavigator({ link, selected, focusNonce, onSelect, onRestore, locked = false }: NavigatorProps) {
   const camera = useThree((s) => s.camera)
   const controls = useThree((s) => s.controls) as unknown as Ctl | null
   const keys = useRef(new Set<string>())
@@ -188,6 +190,12 @@ export function CameraNavigator({ link, selected, focusNonce, onSelect, onRestor
 
   useFrame((_, dt) => {
     if (!controls) return
+    if (locked) {
+      flight.current = null
+      keys.current.clear()
+      vel.current.set(0, 0, 0)
+      return
+    }
     const step = Math.min(dt, 0.05)
     const tgt = controls.target
 

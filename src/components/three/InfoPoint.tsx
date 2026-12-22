@@ -48,7 +48,7 @@ export function InfoPoint({ position, card }: { position: [number, number, numbe
   const [open, setOpen] = useState(false)
   return (
     <Html position={position} center zIndexRange={[20, 0]}>
-      <div className="relative">
+      <div className="relative" data-capture="info">
         <button
           type="button"
           aria-label={`Información: ${card.title}`}

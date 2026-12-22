@@ -7,9 +7,10 @@ Las reglas permanentes del proyecto están en [AGENTS.md](AGENTS.md). Leerlo ant
 - `npm run dev`: servidor de desarrollo (puerto 5173 por defecto).
 - `npm run typecheck`: comprobación de tipos (`tsc -b`).
 - `npm run build`: comprobación de tipos y build de producción.
+- `npm test`: pruebas de la sincronización de capturas del PDF (`tests/export/`, ejecutor nativo de Node; requiere Node ≥ 23.6 para ejecutar TypeScript sin compilar).
 - `./levantar.sh`: instala dependencias si faltan, comprueba Node ≥ 20.19 y abre el navegador. Opciones: `--reinstalar`, `--puerto N`, `--build`.
 
-No hay suite de pruebas automatizadas. Las validaciones son `typecheck`, `build` y revisión visual.
+Las validaciones son `typecheck`, `build`, `npm test` (solo cubre la exportación PDF) y revisión visual.
 
 ## Revisión visual
 
@@ -22,9 +23,22 @@ Guardar las capturas fuera del proyecto, en la carpeta temporal de la sesión, s
 
 ## Exportación PDF
 
-- Código: `src/export/` (`pdf.ts` genera el dossier; `sections.ts` es el registro `EXPORT_SECTIONS`; `driver.ts` controla la app durante la exportación; `capture.ts` expone el puente de captura de la escena 3D y del plano 2D). Diálogo: `src/components/ui/PdfExportDialog.tsx`. Botón «Exportar PDF» en la barra superior.
-- Para probar: abrir la app, pulsar «Exportar PDF», elegir terreno y generar. El diálogo cubre la pantalla durante la captura y bloquea el teclado de navegación. Al terminar, la app vuelve a su terreno, vista, iluminación y cámara.
-- Las capturas usan el mismo modelo y medidas que la interfaz. Las cotas del 3D se dibujan sobre la imagen (`drawLabels`) para que queden legibles en el PDF.
+- Código en `src/export/` (arquitectura en AGENTS.md, sección 4.4):
+  - `pdf.ts` genera el dossier.
+  - `sections.ts` es el registro `EXPORT_SECTIONS`.
+  - `session.ts` gestiona las solicitudes, la validación y el registro técnico.
+  - `protocol.ts` define el estado visual y las comprobaciones.
+  - `channel.ts` es el canal de solicitudes.
+  - `validate.ts` detecta imágenes vacías y duplicadas.
+  - `orchestrate.ts` hace la restauración en `finally`.
+  - `driver.ts` traduce las solicitudes a órdenes de la app.
+  - `capture.ts` es el puente con `CaptureSync` (en `Scene.tsx`) y con `Plan2D.tsx`.
+
+  Diálogo: `src/components/ui/PdfExportDialog.tsx`. Botón «Exportar PDF» en la barra superior.
+- Para probar: abrir la app, pulsar «Exportar PDF», elegir terreno y generar. El diálogo cubre la pantalla durante la captura, bloquea el teclado de navegación y permite cancelar. Al terminar, cancelar o fallar, la app vuelve a su terreno, vista, iluminación y cámara.
+- La opción «Descargar también el registro técnico de capturas» guarda un JSON junto al PDF. Para revisarlo, comprobar que no haya capturas con resultado `error` y que la cámara efectiva coincida con la esperada.
+- Las capturas usan el mismo modelo y medidas que la interfaz. Las cotas del 3D se dibujan sobre la imagen (`drawLabels`) para que queden legibles en el PDF. Se omiten las que quedan fuera de cuadro o detrás de la cámara.
+- `?exportRender=continuo` desactiva el renderizado bajo demanda durante la exportación (solo para comparar rendimiento).
 - Al agregar un elemento al proyecto, registrar también su sección en `EXPORT_SECTIONS` (AGENTS.md, sección 4.3).
 - Bodega de herramientas: `bodega=abierta` abre la puerta; `camara=toolShed` (exterior) y `camara=toolShedInside` (interior, abre la puerta). Verificar A y B por separado: la posición de la bodega es distinta en cada terreno.
 - Agua de la piscina: `camara=poolWater` (vista cercana; con `noche=1` y `lluvia=light|moderate|intense`). Calidad con `calidad=bajo|medio|alto`. Verificar A y B por separado.

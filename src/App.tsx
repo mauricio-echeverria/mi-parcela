@@ -8,8 +8,9 @@ import { RAIN_DEPTH, RAIN_ORDER, simulateRain, type RainLevelId } from './logic/
 import { RainPanel } from './components/ui/RainPanel'
 import { useProject } from './state/store'
 import { PdfExportDialog } from './components/ui/PdfExportDialog'
-import type { ExportProgress, ExportScope, ExportState } from './export/pdf'
+import type { ExportOptions, ExportProgress, ExportScope, ExportState } from './export/pdf'
 import { createAppDriver } from './export/driver'
+import { appLifecycle, captureBridge } from './export/capture'
 import type { PoolLightColor, ScenarioId, ViewMode } from './types'
 import { POOL_LIGHT_COLORS } from './config/defaults'
 import { SEASONS, QUALITY_LABELS, clampSeason, type Quality, type Season } from './logic/vegetation'
@@ -318,13 +319,25 @@ export default function App() {
     rainPanelOpen,
     floorView,
     hideRoof: roofHidden,
+    season,
+    quality,
+    umbrellaOpen,
+    distribution: state.distribution,
   }
   const exportStateRef = useRef(exportState)
   useEffect(() => {
     exportStateRef.current = exportState
   })
   const [pdfOpen, setPdfOpen] = useState(false)
-  const runExport = async (scope: ExportScope, onProgress: (p: ExportProgress) => void) => {
+  // Exportación PDF: solicitud de captura aplicada (la escena y el plano la confirman) y modo exportación.
+  const [captureRequest, setCaptureRequest] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  // Cada montaje de la aplicación cambia la época: una exportación en curso detecta el remontaje y se aborta.
+  useEffect(() => {
+    appLifecycle.epoch++
+    return () => captureBridge.channel.fail(new Error('La aplicación se desmontó durante la exportación.'))
+  }, [])
+  const runExport = async (scope: ExportScope, options: ExportOptions, onProgress: (p: ExportProgress) => void, signal: AbortSignal) => {
     // Carga diferida: jsPDF solo se descarga al exportar.
     const driver = createAppDriver({
       read: () => exportStateRef.current,
@@ -349,11 +362,16 @@ export default function App() {
         if (patch.rainFlow !== undefined) setRainFlow(patch.rainFlow)
         if (patch.rainStage !== undefined) setRainStage(patch.rainStage)
         if (patch.rainPanelOpen !== undefined) setRainPanelOpen(patch.rainPanelOpen)
+        if (patch.season !== undefined) setSeason(patch.season)
+        if (patch.quality !== undefined) setQuality(patch.quality)
+        if (patch.umbrellaOpen !== undefined) setUmbrellaOpen(patch.umbrellaOpen)
+        if (patch.captureRequest !== undefined) setCaptureRequest(patch.captureRequest)
       },
       root: () => viewportRef.current,
+      setExporting,
     })
     const { runPdfExport } = await import('./export/pdf')
-    return runPdfExport({ state, scope, driver, onProgress })
+    return runPdfExport({ state, scope, driver, options, onProgress, signal })
   }
 
   const segment = (active: boolean) =>
@@ -407,7 +425,7 @@ export default function App() {
         </div>
       </header>
 
-      <PdfExportDialog open={pdfOpen} onClose={() => setPdfOpen(false)} onRun={runExport} />
+      <PdfExportDialog open={pdfOpen} onClose={() => setPdfOpen(false)} onRun={runExport} measuresDefault={showMeasures} />
 
       <div className="flex min-h-0 flex-1">
       {/* Escena a pantalla casi completa */}
@@ -422,6 +440,7 @@ export default function App() {
               showMeasures={showMeasures}
               selected={selected}
               onSelect={setSelected}
+              captureToken={captureRequest}
             />
           </div>
         ) : (
@@ -462,6 +481,9 @@ export default function App() {
                 rainLayer={rainLayer}
                 rainFlow={rainFlow}
                 drainageImproved={rainImproved}
+                captureToken={captureRequest}
+                exporting={exporting}
+                captureMeta={{ rainDepth, rainStage }}
               />
             </Suspense>
 
