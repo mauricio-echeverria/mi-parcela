@@ -611,7 +611,7 @@ export function computeAccess(shared: SharedConfig, scenario: ScenarioConfig): A
   const parkingFoot = worldFootprint('parking', shared, scenario)
   const cutters = [...apron, ...parkingFoot, quinchoFoot]
   const drivewayClean = subtractRects(driveway, apron)
-  const pedestrianRects = subtractRects(lPath({ x: scenario.pedestrianGateX, z: 0 }, entrance, pathW), cutters)
+  const pedestrianRects = subtractRects(lPath({ x: scenario.pedestrianGateX, z: 0 }, entrance, DIMENSIONS.mainPathWidth), cutters)
   // El camino de estacionamiento cede al peatonal donde se cruzan (junto a la entrada).
   const parkingPathRects = subtractRects(lPath(entrance, parkingAccess, pathW), [...cutters, ...pedestrianRects])
   return {

@@ -1,3 +1,5 @@
+import { techScreenGeometry } from '../../logic/technical'
+import { circulationFor } from '../../logic/circulation'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { captureBridge, inspectPlanSvg } from '../../export/capture'
 import { readinessProblems } from '../../export/protocol'
@@ -30,6 +32,7 @@ import { FEATURES } from '../../config/features'
 import { DIMENSIONS } from '../../config/defaults'
 import { LANDSCAPE_PLAN, SPECIES } from '../../logic/landscape'
 import { BOTANICAL_PLANTER } from '../../logic/botanical'
+import { ORCHARD_PLAN, ORCHARD_SPECIES, isOrchardTree, orchardTreeIndex, orchardTrees, treeDims, type Growth, type OrchardGroup, type Pipe } from '../../logic/orchard'
 
 /** Color de cada trayectoria de maniobra en el plano. */
 const MANEUVER_COLORS: Record<'car' | 'suv' | 'pickup', string> = { car: '#2563eb', suv: '#059669', pickup: '#dc2626' }
@@ -42,6 +45,9 @@ interface Props {
   showMeasures: boolean
   selected: Selectable | null
   onSelect: (s: Selectable | null) => void
+  /** Huerto: etapa de crecimiento (tamaño de copas) y líneas de riego visibles. */
+  orchardGrowth?: Growth
+  showIrrigation?: boolean
   /** Exportación PDF: id de la solicitud de captura aplicada en este render (null fuera de la exportación). */
   captureToken?: string | null
 }
@@ -93,7 +99,56 @@ function labelOffset(side: Measure['side']): { x: number; z: number } {
   }
 }
 
-export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, selected, onSelect, captureToken = null }: Props) {
+/** Copa por grupo de especies en el plano: cítricos perennes en verde oscuro; caducifolios en tonos claros. */
+const ORCHARD_CROWN: Record<OrchardGroup, string> = { 'cítricos': '#3f7d3a', caducifolios: '#8fae62', semicaducifolios: '#9aa35a' }
+const ORCHARD_PIPE: Record<Pipe['kind'], { color: string; width: number }> = {
+  principal: { color: '#1d4e89', width: 0.22 },
+  secundaria: { color: '#2a6fb0', width: 0.16 },
+  lateral: { color: '#3b8ed0', width: 0.09 },
+}
+
+/** Huerto en el plano: suelo con cobertura orgánica, senderos, alcorques, copas según la etapa y, si se pide, riego. */
+function OrchardLayer({ scenarioId, growth, showIrrigation, pick }: { scenarioId: ScenarioId; growth: Growth; showIrrigation: boolean; pick: (s: Selectable) => (e: React.MouseEvent) => void }) {
+  const plan = ORCHARD_PLAN[scenarioId]
+  const trees = orchardTrees(scenarioId)
+  const f = plan.frame
+  return (
+    <g>
+      <rect x={f.x0} y={f.z0} width={f.x1 - f.x0} height={f.z1 - f.z0} fill="#8b6f57" fillOpacity={0.5} onClick={pick('orchard')} style={{ cursor: 'pointer' }} />
+      {plan.paths.map((r, i) => (
+        <rect key={`op${i}`} x={r.x0} y={r.z0} width={r.x1 - r.x0} height={r.z1 - r.z0} fill="#d9d2c3" />
+      ))}
+      {trees.map((t) => (
+        <circle key={`oa${t.id}`} cx={t.x} cy={t.z} r={0.9} fill="#4a3526" opacity={0.7} />
+      ))}
+      {showIrrigation && (
+        <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+          {plan.pipes.map((p, i) => (
+            <polyline key={`opp${i}`} points={p.points.map((q) => `${q.x},${q.z}`).join(' ')} stroke={ORCHARD_PIPE[p.kind].color} strokeWidth={ORCHARD_PIPE[p.kind].width} />
+          ))}
+          {plan.valves.map((v, i) => (
+            <rect key={`opv${i}`} x={v.x - 0.4} y={v.z - 0.4} width={0.8} height={0.8} fill={v.kind === 'general' ? '#dc2626' : '#f59e0b'} stroke="#1f2937" strokeWidth={0.06} />
+          ))}
+          {trees.flatMap((t) =>
+            [-0.7, 0.7].map((dx, k) => <circle key={`oe${t.id}-${k}`} cx={t.x + dx} cy={t.z} r={0.14} fill="#0b3d91" />),
+          )}
+        </g>
+      )}
+      {trees.map((t) => {
+        const sp = ORCHARD_SPECIES[t.species]
+        const d = treeDims(sp, growth)
+        return (
+          <g key={`ot${t.id}`} onClick={pick(`orchard:${t.id}`)} style={{ cursor: 'pointer' }}>
+            <circle cx={t.x} cy={t.z} r={d.crown} fill={ORCHARD_CROWN[sp.group]} opacity={0.85} />
+            <circle cx={t.x} cy={t.z} r={0.22} fill="#3f2d1f" />
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
+export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, selected, onSelect, orchardGrowth = 'adultos', showIrrigation = false, captureToken = null }: Props) {
   const sc = state.scenarios[scenarioId]
   const shared = state.shared
   const W = sc.width
@@ -197,7 +252,15 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
   /** Rectángulos del mundo que ocupa cada elemento seleccionable. */
   const sw = () => footprints.find((f) => f.id === 'house')?.rects ?? []
   const selectionRects = (s: Selectable): Rect[] => {
+    if (isOrchardTree(s)) {
+      const t = orchardTrees(scenarioId)[orchardTreeIndex(s)]
+      if (!t) return []
+      const r = treeDims(ORCHARD_SPECIES[t.species], orchardGrowth).crown
+      return [{ x0: t.x - r, z0: t.z - r, x1: t.x + r, z1: t.z + r }]
+    }
     switch (s) {
+      case 'orchard':
+        return state.distribution === 'V2' ? [ORCHARD_PLAN[scenarioId].frame] : []
       case 'house':
         return sw()
       case 'paths':
@@ -208,6 +271,8 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
         const u = computeUpperFloor(shared.house)
         return u.enabled ? [toWorldRect(u.footprint, sc.layout.house, house.w, house.d)] : []
       }
+      case 'techScreen':
+        return state.distribution === 'V2' ? [techScreenGeometry(state, scenarioId).screen] : []
       default:
         return worldFootprint(s, shared, sc)
     }
@@ -344,6 +409,20 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
                 <rect key={`${p.id}${i}`} x={r.x0} y={r.z0} width={rectW(r)} height={rectD(r)} fill={COLORS.pathPed} />
               )),
             )}
+            {/* V2: senderos secundarios de gravilla y recinto técnico (cerramiento con base de hormigón) */}
+            {state.distribution === 'V2' &&
+              circulationFor(state, scenarioId).secondary.flatMap((p) =>
+                p.rects.map((r, i) => <rect key={`${p.id}${i}`} x={r.x0} y={r.z0} width={rectW(r)} height={rectD(r)} fill="#c9b28a" />),
+              )}
+            {state.distribution === 'V2' && (() => {
+              const t = techScreenGeometry(state, scenarioId)
+              return (
+                <g>
+                  <rect x={t.screen.x0} y={t.screen.z0} width={rectW(t.screen)} height={rectD(t.screen)} fill="#bdb7aa" stroke="#2f3439" strokeWidth={0.12} />
+                  <rect x={t.equipment.x0} y={t.equipment.z0} width={rectW(t.equipment)} height={rectD(t.equipment)} fill="none" stroke="#2f3439" strokeWidth={0.08} strokeDasharray="0.4 0.3" />
+                </g>
+              )
+            })()}
 
             {/* 4. Vegetación: cerco vivo y árboles con copa real (~2,6 m de diámetro) */}
             {shared.vegetation.hedge && state.distribution !== 'V2' &&
@@ -364,6 +443,9 @@ export function Plan2D({ state, scenarioId, onMove, measures, showMeasures, sele
                 <circle cx={t.x} cy={t.z} r={0.25} fill="#3f2d1f" />
               </g>
             ))}
+
+            {/* 4b. Huerto de árboles frutales (propuesta, solo V2) */}
+            {state.distribution === 'V2' && <OrchardLayer scenarioId={scenarioId} growth={orchardGrowth} showIrrigation={showIrrigation} pick={sel} />}
 
             {/* 5. Vivienda: ala social y ala privada */}
             {geo.house.rooms.length > 0 && (

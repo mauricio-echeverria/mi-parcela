@@ -166,6 +166,7 @@ function sectionKey(sel: Selectable | null): string | null {
   if (!sel) return null
   if (sel === 'house' || sel === 'upperFloor') return 'house'
   if (sel === 'solarGround') return 'solar'
+  if (sel.startsWith('orchard')) return 'orchard'
   return sel
 }
 
@@ -257,6 +258,9 @@ export function InfoPanel({ info, open, onToggle, selected = null }: InfoPanelPr
         </Collapsible>
         <Collapsible id="landscape" title={info.landscape.title} defaultOpen={false}>
           <CardBody card={info.landscape} />
+        </Collapsible>
+        <Collapsible id="orchard" title={info.orchard.title} highlighted={hl === 'orchard'} defaultOpen={false}>
+          <CardBody card={info.orchard} />
         </Collapsible>
 
         <div className="pt-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">Accesos</div>

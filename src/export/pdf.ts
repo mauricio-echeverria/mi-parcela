@@ -1,3 +1,4 @@
+import type { Growth } from '../logic/orchard'
 import { jsPDF } from 'jspdf'
 import type { DistributionId, ProjectState, ScenarioId, ViewMode } from '../types'
 import type { CameraPreset, FloorView } from '../components/three/Scene'
@@ -47,6 +48,9 @@ export interface ExportState {
   umbrellaOpen: boolean[]
   /** Distribución activa (solo lectura: la exportación no la cambia). */
   distribution: DistributionId
+  /** Huerto: etapa de crecimiento representada y visibilidad del riego (sesión del usuario). */
+  orchardGrowth: Growth
+  showIrrigation: boolean
 }
 
 export interface ExportOptions {
@@ -361,6 +365,10 @@ async function buildDossier(params: {
       showInfo: false,
       // Con lluvia intensa los quitasoles se cierran solos (temporal simulado).
       umbrellaOpen: rainLevel === 'intense' ? original.umbrellaOpen.map(() => false) : [...original.umbrellaOpen],
+      // Estación y etapa del huerto: las de la sección, o las del usuario. El riego solo aparece donde la sección lo pide.
+      season: spec.season ?? original.season,
+      orchardGrowth: spec.orchardGrowth ?? original.orchardGrowth,
+      irrigation: spec.irrigation ?? false,
     }
   }
 

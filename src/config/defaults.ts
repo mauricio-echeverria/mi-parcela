@@ -308,6 +308,8 @@ export const DIMENSIONS = {
   vehicleFenceRearOffset: 0.3,
   vehicleFenceClearance: 0.3,
   pathWidth: 1.2,
+  // Sendero principal de hormigón (portón peatonal → entrada), referencial: 1,50 m
+  mainPathWidth: 1.5,
   panelLength: 2.278,
   panelWidth: 1.134,
   techRoomWidth: 3,

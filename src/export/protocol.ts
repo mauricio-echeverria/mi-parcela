@@ -32,6 +32,9 @@ export interface VisualState {
   showInfo: boolean
   quinchoMode: string
   umbrellaOpen: boolean[]
+  /** Huerto: etapa de crecimiento representada y visibilidad del riego (solo V2). */
+  orchardGrowth: string
+  irrigation: boolean
 }
 
 /** Campos que el plano 2D representa; el resto no aplica en 2D (no hay noche, lluvia ni cámara). */
@@ -39,6 +42,7 @@ export const KEYS_2D: (keyof VisualState)[] = ['scenarioId', 'distribution', 'vi
 export const KEYS_3D: (keyof VisualState)[] = [
   'scenarioId', 'distribution', 'view', 'preset', 'floorView', 'hideRoof', 'night', 'rainLevel', 'rainDepth',
   'rainImproved', 'rainLayer', 'rainFlow', 'rainStage', 'season', 'quality', 'showMeasures', 'showInfo', 'quinchoMode', 'umbrellaOpen',
+  'orchardGrowth', 'irrigation',
 ]
 
 export interface CameraPose {

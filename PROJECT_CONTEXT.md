@@ -96,6 +96,21 @@ Proyecto personal para diseñar, visualizar y conocer las dimensiones reales de 
 - Bodega de herramientas (propuesta): puertas que se abren y cierran con un clic; cámaras exterior e interior (la interior abre la puerta). Su huella y su losa elevada entran en la simulación de lluvia como superficie construida.
 - Puntos «i» de los elementos propuestos: jardín de lluvia, ruta de excedentes, rejillas, pendiente, cubiertas y pavimento permeable.
 
+## Integración arquitectónica y paisajismo (propuesta, V2)
+- Recinto técnico que oculta el almacenamiento de agua (8,6 × 5,6 m, 2,2 m de altura) con listones de madera, estructura antracita, puerta norte, jardinera sur y luz de servicio. Ficha y cámara propias (`camara=techScreen`).
+- Sendero principal de hormigón de 1,5 m con juntas decorativas. Senderos secundarios de gravilla de 1,2 m hacia la bodega, el recinto técnico y la piscina (`camara=circulation`). Los trazados se calculan en `src/logic/circulation.ts`.
+- Fachada de acceso con marquesina, marco de madera de la puerta, canaleta y bajadas (`camara=entrance` y `facade`, con `noche=1` para la noche).
+- Jardín delantero con jardineras de romero y gramíneas, sin lavanda (tóxica para perros). Cámara `camara=frontGarden`.
+- Pendiente: el rincón botánico (monsteras, alocasia y árbol de jade) está junto al sendero de entrada en A, al alcance de los perros. Decidir su ubicación.
+- No se construyó el circuito recreativo; no se incorporó generador. Ver DESIGN_DECISIONS.md.
+
+## Huerto de árboles frutales (propuesta, V2)
+- Huerto en el fondo de cada terreno: A 20 × 15 m con 12 árboles; B 30 × 20 m con 24 árboles. Filas separadas 5 m. Especies y reglas en `src/logic/orchard.ts`; modelos 3D en `src/components/three/Orchard.tsx`.
+- Estaciones del año en el 3D (hemisferio sur). Los caducifolios pierden hojas en invierno; los cítricos mantienen follaje.
+- Selector «Huerto»: Recién plantados, En crecimiento, Adultos (`crecimiento=` en la URL). Riego por goteo conceptual con interruptor en la barra superior (`riego=1`, no persistido).
+- Árboles existentes del fondo reubicados en ambos terrenos (ver CHANGELOG).
+- Limitaciones: sin cálculo hidráulico, sin simulación agronómica, el suelo del huerto se trata como césped en el modelo de drenaje.
+
 ## Exportación PDF
 - Dossier generado en el navegador: `mi-parcela-<terreno>-<fecha>.pdf`. Cada terreno usa su distribución (V1 o V2 según el selector). La portada muestra la vista aérea del primer terreno seleccionado.
 - Capturas sincronizadas: cada imagen es una solicitud con identificador que la escena confirma después de dibujar la cámara y el estado pedidos (AGENTS.md, sección 4.4). Una captura que no se puede confirmar, o que sale vacía o congelada, se reintenta una vez. Si sigue fallando, la página muestra el aviso y el diálogo lista el error, sin sustituir la imagen. El resto del documento se genera.

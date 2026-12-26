@@ -49,6 +49,8 @@ export function visualOf(s: ExportState): VisualState {
     showInfo: s.showInfo,
     quinchoMode: s.quinchoMode,
     umbrellaOpen: [...s.umbrellaOpen],
+    orchardGrowth: s.orchardGrowth,
+    irrigation: s.showIrrigation,
   }
 }
 
@@ -72,6 +74,8 @@ function patchOf(v: VisualState): Partial<ExportState> {
     showInfo: v.showInfo,
     quinchoMode: v.quinchoMode as ExportState['quinchoMode'],
     umbrellaOpen: [...v.umbrellaOpen],
+    orchardGrowth: v.orchardGrowth as ExportState['orchardGrowth'],
+    showIrrigation: v.irrigation,
     selected: null,
     rainPanelOpen: false,
   }

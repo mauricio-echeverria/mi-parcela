@@ -4,6 +4,33 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
 ## [Sin publicar]
 
+### Integración arquitectónica y paisajismo V1 (propuesta, solo distribución V2)
+- Recinto técnico de equipos alrededor del almacenamiento de agua (8,6 × 5,6 m, 2,2 m de altura), con estructura antracita, listones de madera, cubierta con separación para ventilación, puerta de mantenimiento al norte, jardinera exterior al sur y luz de servicio. El estanque, sus capacidades y conexiones no cambian. Ficha y cotas propias.
+- Sendero principal de hormigón de 1,5 m (antes 1,2 m) con juntas decorativas cada 1,5 m y bordes definidos. El ancho se cambió en todas las distribuciones, incluida V1.
+- Senderos secundarios de gravilla de 1,2 m hacia la bodega, el recinto técnico y la piscina, trazados automáticamente con búsqueda de ruta que evita construcciones, vehículos, huerto y reservas. A: 66,5 m; B: 81,0 m.
+- Fachada de acceso: marquesina metálica, marco de madera de la puerta, canaleta y bajadas de aguas lluvias. Sin cambios en superficies, distribución ni vivienda.
+- Jardín delantero: jardineras de romero y gramíneas. Se eliminó la lavanda de las jardineras por ser tóxica para perros. Una jardinera nueva junto al cierre frontal. La jardinera de descanso de A se movió a x 46,5–49,5 m para liberar el sendero a la piscina. Un olivo de B se movió 0,15 m para respetar el sendero principal más ancho.
+- Drenaje: la gravilla de los senderos secundarios se modela como gravilla (infiltración de 60 mm/h); la base del recinto como hormigón.
+- Medidas y ficha de senderos actualizadas (largos, anchos y superficies de cada tramo).
+- Cámaras nuevas: `camara=techScreen`, `frontGarden` y `circulation`.
+- Secciones nuevas del PDF (solo V2): Fachada y acceso, Jardín delantero, Recinto técnico de equipos, Circulación peatonal.
+- Pendiente: ubicación del rincón botánico (monsteras, alocasia y árbol de jade) al alcance de los perros en A; circuito recreativo evaluado y no construido; generador no incorporado; presupuesto no actualizado para los senderos secundarios.
+
+### Huerto de árboles frutales V1 (propuesta, solo distribución V2)
+- Huerto en el fondo de cada terreno, fuera de la vivienda, piscina, quincho, estacionamiento y accesos. **A:** 20 × 15 m (300 m²), 12 árboles en 3 filas de 4, separación de 5 m. **B:** 30 × 20 m (600 m²), 24 árboles en 4 filas de 6, separación de 5 m.
+- Especies: limonero, naranjo, mandarino (cítricos, follaje persistente); duraznero, higuera, granado, manzano, peral y ciruelo (caducifolios o semicaducifolios). Cada especie tiene modelo 3D propio (tronco, ramificación, altura, copa, densidad de follaje, forma y tamaño de hoja, color y tamaño de fruto). Las geometrías y materiales se reutilizan.
+- Estaciones del año (hemisferio sur): primavera, verano, otoño e invierno. Los caducifolios pierden hojas en invierno; no todos fructifican en la misma época.
+- Selector «Huerto» (Recién plantados, En crecimiento, Adultos) con tamaños referenciales. No es una simulación agronómica validada.
+- Riego por goteo conceptual: tubería principal, líneas secundarias, goteros por árbol, válvulas de control y conexión conceptual a la infraestructura de agua existente. Sin estanques nuevos. Cálculo hidráulico pendiente. Interruptor «Riego por goteo del huerto» en la barra superior (sin persistir).
+- Caminos de grava, acceso peatonal desde la vivienda, alcorques con mulch y sin césped innecesario.
+- Punto «i» del huerto (superficie, dimensiones, conteo por especie, separación, riego y área de ampliación) y ficha por árbol al seleccionarlo.
+- Cámaras «Huerto» (vista general, cenital, nivel humano). Integrado con cotas, plano 2D, día y noche, calidad, lluvia y drenaje.
+- Ficha de propiedad: superficie del huerto y fila en el resumen del terreno.
+- Árboles del fondo existentes reubicados (no eliminados) para liberar el huerto: en A, olivo (8,5; 84), olivo (12,5; 88,5) y laurel (6; 90) pasan a (7; 66,5), (12,5; 70) y (4,5; 60). En B, olivos (62; 72), (66,5; 76,5) y (71; 70) pasan a (80,5; 74), (80,5; 80,5) y (84,5; 77).
+- Sección «Huerto de árboles frutales» en la exportación PDF (5 capturas, solo V2).
+- Parámetros nuevos: `camara=orchard|orchardTop|orchardHuman`, `crecimiento=plantados|crecimiento|adultos`, `riego=1`, `ficha=orchard` y `ficha=orchard:N`.
+- Validaciones: `typecheck`, `build` y `npm test` (38/38) pasan. Sin problemas en A ni en B (`orchardIssues`, `landscapeIssues`, `drainageIssues`, `validateScenario`).
+
 ### Exportación PDF: sincronización determinista de capturas (Fase 1)
 - Cada captura es una solicitud con identificador único. La escena 3D (`CaptureSync`) o el plano 2D la confirman solo cuando el render coincide con el estado pedido durante 3 cuadros seguidos. Se comprueban terreno, distribución, vista, cámara (posición, objetivo, orientación), piso, cubierta, día/noche, lluvia, capas de drenaje, estación, calidad, cotas, puntos «i» y animaciones. Se eliminaron las esperas por tiempo fijo.
 - La cámara pedida por la exportación prevalece sobre la cámara guardada del terreno (`cameraCommand.ts`), también tras pasar de 2D a 3D, cambiar de terreno o de piso, o volver a montar la escena. Corrige las capturas congeladas de la auditoría (conjunto, terraza, acceso vehicular, estacionamiento, cierre, drenaje).

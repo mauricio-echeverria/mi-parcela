@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { InfoPanel, SelectionCard } from './components/ui/InfoPanel'
 import { computePropertyInfo, type Selectable } from './logic/info'
+import { GROWTH_LABELS, GROWTH_ORDER, isOrchardTree, orchardTreeCard, orchardTreeIndex, type Growth } from './logic/orchard'
 import { QUINCHO_MODES, QUINCHO_MODE_LABELS, type QuinchoMode } from './logic/quincho'
 import { Plan2D } from './components/plan2d/Plan2D'
 import type { CameraPreset, FloorView } from './components/three/Scene'
@@ -35,6 +36,9 @@ const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: 'complex', label: 'Conjunto' },
   { id: 'aerial', label: 'Aérea general' },
   { id: 'facade', label: 'Fachada principal' },
+  { id: 'frontGarden', label: 'Jardín delantero' },
+  { id: 'techScreen', label: 'Recinto técnico' },
+  { id: 'circulation', label: 'Senderos' },
   { id: 'pool', label: 'Piscina' },
   { id: 'quincho', label: 'Quincho' },
   { id: 'quinchoPool', label: 'Quincho (desde la piscina)' },
@@ -52,6 +56,9 @@ const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: 'poolLounge', label: 'Terraza de descanso' },
   { id: 'water', label: 'Almacenamiento de agua' },
   { id: 'botanical', label: 'Rincón botánico' },
+  { id: 'orchard', label: 'Huerto (vista general)' },
+  { id: 'orchardTop', label: 'Huerto (cenital)' },
+  { id: 'orchardHuman', label: 'Huerto (nivel humano)' },
   { id: 'access', label: 'Acceso vehicular' },
   { id: 'parking', label: 'Estacionamiento' },
   { id: 'entrance', label: 'Acceso principal' },
@@ -69,7 +76,9 @@ const CAMERA_GROUPS: { title: string; ids: CameraPreset[] }[] = [
   { title: 'General', ids: ['complex', 'aerial', 'top', 'center', 'human'] },
   { title: 'Vivienda', ids: ['facade', 'rear', 'upperExterior', 'upperTop', 'bedroom', 'bath', 'wic', 'terrace'] },
   { title: 'Exterior', ids: ['pool', 'poolNight', 'poolWater', 'poolLounge', 'quincho', 'quinchoPool', 'quinchoInside', 'botanical'] },
-  { title: 'Accesos', ids: ['access', 'parking', 'entrance', 'gate', 'gateInside'] },
+  { title: 'Huerto', ids: ['orchard', 'orchardTop', 'orchardHuman'] },
+  { title: 'Accesos', ids: ['access', 'parking', 'entrance', 'gate', 'gateInside', 'circulation'] },
+  { title: 'Jardín y fachada', ids: ['frontGarden', 'techScreen'] },
   { title: 'Servicios técnicos', ids: ['toolShed', 'toolShedInside', 'water'] },
   { title: 'Navegación libre', ids: ['free'] },
 ]
@@ -81,6 +90,14 @@ function RulerIcon() {
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 17 17 3l4 4L7 21z" />
       <path d="M7 13l2 2M10 10l2 2M13 7l2 2" />
+    </svg>
+  )
+}
+
+function DropIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3.5s-6 6.6-6 11a6 6 0 0 0 12 0c0-4.4-6-11-6-11z" />
     </svg>
   )
 }
@@ -186,8 +203,14 @@ export default function App() {
   const [fullscreen, setFullscreen] = useState(false)
   // Preferencias visuales: se guardan al pulsar el botón (no al cambiar el estado del PDF). El parámetro de URL tiene prioridad.
   const [showMeasures, setShowMeasures] = useState(() => (params.has('medidas') ? params.get('medidas') !== '0' : readPref(PREF_MEASURES, true)))
-  const SELECTABLES: Selectable[] = ['house', 'upperFloor', 'pool', 'quincho', 'parking', 'techRoom', 'solarGround', 'toolShed', 'waterStorage', 'paths', 'future']
-  const [selected, setSelected] = useState<Selectable | null>(SELECTABLES.includes(params.get('ficha') as Selectable) ? (params.get('ficha') as Selectable) : null)
+  const SELECTABLES: Selectable[] = ['house', 'upperFloor', 'pool', 'quincho', 'parking', 'techRoom', 'solarGround', 'toolShed', 'waterStorage', 'techScreen', 'paths', 'future', 'orchard']
+  const fichaParam = params.get('ficha')
+  const [selected, setSelected] = useState<Selectable | null>(
+    SELECTABLES.includes(fichaParam as Selectable) || isOrchardTree(fichaParam) ? (fichaParam as Selectable) : null,
+  )
+  // Huerto: etapa de crecimiento representada y riego por goteo visible. Sesión, no se guardan en el proyecto.
+  const [orchardGrowth, setOrchardGrowth] = useState<Growth>(GROWTH_ORDER.includes(params.get('crecimiento') as Growth) ? (params.get('crecimiento') as Growth) : 'adultos')
+  const [showIrrigation, setShowIrrigation] = useState(params.get('riego') === '1')
   const [infoOpen, setInfoOpen] = useState(true)
   const [camNavOpen, setCamNavOpen] = useState(false)
   const [showInfo, setShowInfo] = useState(() => (params.has('info') ? params.get('info') !== '0' : readPref(PREF_INFO, true)))
@@ -323,6 +346,8 @@ export default function App() {
     quality,
     umbrellaOpen,
     distribution: state.distribution,
+    orchardGrowth,
+    showIrrigation,
   }
   const exportStateRef = useRef(exportState)
   useEffect(() => {
@@ -365,6 +390,8 @@ export default function App() {
         if (patch.season !== undefined) setSeason(patch.season)
         if (patch.quality !== undefined) setQuality(patch.quality)
         if (patch.umbrellaOpen !== undefined) setUmbrellaOpen(patch.umbrellaOpen)
+        if (patch.orchardGrowth !== undefined) setOrchardGrowth(patch.orchardGrowth)
+        if (patch.showIrrigation !== undefined) setShowIrrigation(patch.showIrrigation)
         if (patch.captureRequest !== undefined) setCaptureRequest(patch.captureRequest)
       },
       root: () => viewportRef.current,
@@ -412,6 +439,9 @@ export default function App() {
 
         <div className="ml-auto flex items-center gap-2 text-xs">
           {view !== '2d' && <IconToggle label="Puntos de información" pressed={showInfo} onClick={toggleInfo} icon={<InfoIcon />} />}
+          {state.distribution === 'V2' && (
+            <IconToggle label="Riego por goteo del huerto" pressed={showIrrigation} onClick={() => setShowIrrigation((v) => !v)} icon={<DropIcon />} />
+          )}
           <IconToggle label="Medidas" pressed={showMeasures} onClick={toggleMeasures} icon={<RulerIcon />} />
           <button className="rounded-md border border-slate-300 px-2.5 py-1 text-slate-700 hover:bg-slate-50" onClick={capture}>
             Exportar imagen
@@ -440,6 +470,8 @@ export default function App() {
               showMeasures={showMeasures}
               selected={selected}
               onSelect={setSelected}
+              orchardGrowth={orchardGrowth}
+              showIrrigation={showIrrigation}
               captureToken={captureRequest}
             />
           </div>
@@ -465,6 +497,8 @@ export default function App() {
                 hideRoof={roofHidden}
                 season={season}
                 quality={quality}
+                orchardGrowth={orchardGrowth}
+                showIrrigation={showIrrigation}
                 rainLevel={rainLevel}
                 loungeRecline={loungeRecline}
                 umbrellaOpen={umbrellaOpen}
@@ -588,6 +622,21 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              {state.distribution === 'V2' && (
+                <div className="flex flex-wrap items-center gap-1 rounded-xl bg-white/85 p-1 shadow-sm backdrop-blur" role="group" aria-label="Etapa de crecimiento del huerto">
+                  <span className="px-1.5 text-slate-500">Huerto</span>
+                  {GROWTH_ORDER.map((g) => (
+                    <button
+                      key={g}
+                      onClick={() => setOrchardGrowth(g)}
+                      aria-pressed={orchardGrowth === g}
+                      className={`rounded-lg px-2 py-1 transition-colors ${orchardGrowth === g ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                    >
+                      {GROWTH_LABELS[g]}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex gap-1 rounded-xl bg-white/85 p-1 shadow-sm backdrop-blur" role="group" aria-label="Plantas visibles">
                 {FLOOR_VIEWS.map((f) => (
                   <button
@@ -654,7 +703,7 @@ export default function App() {
           </div>
         )}
         {selected && (
-          <SelectionCard card={info.cards[selected]} onClose={() => setSelected(null)}>
+          <SelectionCard card={isOrchardTree(selected) ? orchardTreeCard(state, scenarioId, orchardTreeIndex(selected), orchardGrowth) : info.cards[selected]} onClose={() => setSelected(null)}>
             {selected === 'pool' && (
               <div className="mt-3 border-t border-slate-200 pt-3">
                 <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Puerta del cierre</div>

@@ -194,6 +194,8 @@ export function visual(over: Partial<VisualState> = {}): VisualState {
     showInfo: false,
     quinchoMode: 'reunion',
     umbrellaOpen: [true, true],
+    orchardGrowth: 'adultos',
+    irrigation: false,
     ...over,
   }
 }

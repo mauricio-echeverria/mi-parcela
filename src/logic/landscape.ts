@@ -6,9 +6,12 @@ import type { ScenarioConfig, ProjectState, ScenarioId, ElementId, Rect } from '
 import { activeElements, computeAccess, walkwayFixtures, worldFootprint } from './geometry'
 import { VEG_SPECIES, speciesRows, type VegSpecies } from './vegetation'
 import type { Card } from './info'
+import { ORCHARD_PLAN } from './orchard'
+import { v2Surfaces } from './circulation'
 
 export type Species = 'olivo' | 'algarrobo' | 'granado' | 'laurel'
-export type PlanterPlant = 'lavanda' | 'gramineas' | 'romero'
+/** Lavanda excluida: es tóxica para perros (ASPCA), y las jardineras están en zonas de paseo. */
+export type PlanterPlant = 'gramineas' | 'romero'
 
 /** Especies de árboles de la propuesta, leídas del catálogo de vegetación. */
 export const SPECIES: Record<Species, VegSpecies> = {
@@ -47,34 +50,39 @@ export const LANDSCAPE_PLAN: Record<ScenarioId, { trees: PlannedTree[]; planters
       { species: 'olivo', x: 29.5, z: 6.0, zone: 'acceso peatonal' },
       { species: 'algarrobo', x: 38.0, z: 17.0, zone: 'jardín delantero', protagonist: true },
       { species: 'granado', x: 7.0, z: 42.0, zone: 'jardín lateral' },
-      { species: 'olivo', x: 8.5, z: 84.0, zone: 'jardín posterior' },
-      { species: 'olivo', x: 12.5, z: 88.5, zone: 'jardín posterior' },
-      { species: 'laurel', x: 6.0, z: 90.0, zone: 'jardín posterior' },
+      // Fondo: fuera del huerto de árboles frutales (franja entre la vivienda y el huerto).
+      { species: 'olivo', x: 7.0, z: 66.5, zone: 'jardín posterior' },
+      { species: 'olivo', x: 12.5, z: 70.0, zone: 'jardín posterior' },
+      { species: 'laurel', x: 4.5, z: 60.0, zone: 'jardín posterior' },
     ],
     planters: [
-      { x0: 19.5, z0: 34.2, x1: 22.5, z1: 35.2, zone: 'acceso peatonal', plants: ['lavanda', 'gramineas'] },
-      { x0: 33.0, z0: 31.4, x1: 39.0, z1: 32.2, zone: 'fachada', plants: ['lavanda', 'gramineas', 'romero'] },
-      { x0: 42.0, z0: 36.0, x1: 46.0, z1: 37.0, zone: 'descanso', plants: ['romero', 'lavanda'] },
+      { x0: 14.0, z0: 34.2, x1: 17.0, z1: 35.2, zone: 'acceso peatonal', plants: ['romero', 'gramineas'] },
+      // Jardín delantero: franja baja junto al cierre, con gramíneas y romero (sin especies tóxicas para perros).
+      { x0: 34.0, z0: 3.0, x1: 40.0, z1: 4.6, zone: 'jardín delantero', plants: ['gramineas', 'romero'] },
+      { x0: 33.0, z0: 30.2, x1: 39.0, z1: 31.0, zone: 'fachada', plants: ['romero', 'gramineas'] },
+      { x0: 46.5, z0: 36.0, x1: 49.5, z1: 37.0, zone: 'descanso', plants: ['romero'] },
     ],
   },
   // Una hectárea: 10 árboles en pequeños grupos y 3 jardineras. Jardines amplios y continuos al oeste (reserva).
   B: {
     trees: [
-      { species: 'olivo', x: 44.5, z: 6.0, zone: 'acceso peatonal' },
+      { species: 'olivo', x: 44.35, z: 6.0, zone: 'acceso peatonal' },
       { species: 'olivo', x: 56.5, z: 7.0, zone: 'acceso peatonal' },
       { species: 'algarrobo', x: 62.0, z: 14.0, zone: 'jardín delantero', protagonist: true },
       { species: 'granado', x: 80.0, z: 33.0, zone: 'jardín lateral' },
       { species: 'granado', x: 88.5, z: 36.0, zone: 'jardín lateral' },
-      { species: 'olivo', x: 62.0, z: 72.0, zone: 'jardín posterior' },
-      { species: 'olivo', x: 66.5, z: 76.5, zone: 'jardín posterior' },
-      { species: 'olivo', x: 71.0, z: 70.0, zone: 'jardín posterior' },
+      // Fondo: fuera del huerto de árboles frutales (franja este).
+      { species: 'olivo', x: 80.5, z: 74.0, zone: 'jardín posterior' },
+      { species: 'olivo', x: 80.5, z: 80.5, zone: 'jardín posterior' },
+      { species: 'olivo', x: 84.5, z: 77.0, zone: 'jardín posterior' },
       { species: 'laurel', x: 90.0, z: 88.0, zone: 'jardín posterior' },
       { species: 'laurel', x: 94.0, z: 84.5, zone: 'jardín posterior' },
     ],
     planters: [
-      { x0: 43.0, z0: 34.0, x1: 45.0, z1: 35.0, zone: 'acceso peatonal', plants: ['lavanda', 'gramineas'] },
-      { x0: 56.0, z0: 31.4, x1: 62.0, z1: 32.2, zone: 'fachada', plants: ['lavanda', 'gramineas', 'romero'] },
-      { x0: 76.0, z0: 36.0, x1: 79.0, z1: 37.0, zone: 'descanso', plants: ['romero', 'lavanda'] },
+      { x0: 43.0, z0: 34.0, x1: 45.0, z1: 35.0, zone: 'acceso peatonal', plants: ['romero', 'gramineas'] },
+      { x0: 60.0, z0: 3.0, x1: 66.0, z1: 4.6, zone: 'jardín delantero', plants: ['gramineas', 'romero'] },
+      { x0: 56.0, z0: 31.4, x1: 62.0, z1: 32.2, zone: 'fachada', plants: ['romero', 'gramineas'] },
+      { x0: 76.0, z0: 36.0, x1: 79.0, z1: 37.0, zone: 'descanso', plants: ['romero'] },
     ],
   },
 }
@@ -94,6 +102,10 @@ function obstacles(state: ProjectState, scenarioId: ScenarioId) {
     ...access.driveway,
     ...access.apron,
     ...access.paths.flatMap((p) => p.rects),
+    // El huerto de árboles frutales es otra plantación: los árboles de paisajismo no deben invadirlo.
+    ...(state.distribution === 'V2' ? [ORCHARD_PLAN[scenarioId].frame] : []),
+    // V2: senderos secundarios y recinto técnico (cerramiento y base)
+    ...v2Surfaces(state, scenarioId).all,
   ]
   const reserved = sc.reserved.map((r) => ({ x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 }) as Rect)
   const peatonal = access.paths.find((p) => p.id === 'peatonal')
@@ -167,7 +179,7 @@ export function landscapeInfoCard(state: ProjectState, scenarioId: ScenarioId) {
       'Jardín de inspiración mediterránea, con pocos árboles bien ubicados, áreas verdes despejadas y jardineras puntuales. Propuesta provisional.',
     traits: [
       { label: 'Cantidad de árboles', value: String(s.trees) },
-      { label: 'Jardineras', value: `${s.planters}: gravilla, lavandas, gramíneas y romero` },
+      { label: 'Jardineras', value: `${s.planters}: gravilla, gramíneas y romero` },
       { label: 'Zonas de plantación', value: s.zones.join(', ') },
       ...speciesRowsOut,
       { label: 'Validación de distancias', value: issues.length === 0 ? 'Sin interferencias' : `${issues.length} observaciones` },

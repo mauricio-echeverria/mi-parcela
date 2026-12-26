@@ -1,6 +1,9 @@
 import { DIMENSIONS, POOL_LIGHT_COLORS } from '../config/defaults'
 import { waterStorageCard } from './water'
+import { techScreenCard, techScreenMeasures } from './technical'
+import { CIRC, circulationFor, circulationSummary, v2Surfaces } from './circulation'
 import { landscapeCard } from './landscape'
+import { orchardArea, orchardCard, orchardMeasures } from './orchard'
 import { vehicleFenceCard, vehicleFenceMeasures } from './vehicleFence'
 import { poolLoungeCard } from './poolLounge'
 import { evaluateLongitudinal, evaluateParking, LANE_Z, VEHICLES, type LongitudinalLayout, type ManeuverResult } from './maneuver'
@@ -45,7 +48,10 @@ import {
 /** Planta única: característica de diseño vigente, no un parámetro editable. */
 export const HOUSE_FLOORS = 1
 
-export type Selectable = 'house' | 'upperFloor' | 'pool' | 'quincho' | 'parking' | 'techRoom' | 'solarGround' | 'toolShed' | 'waterStorage' | 'paths' | 'future'
+/** Árbol del huerto seleccionado: `orchard:<índice>`. El huerto completo es `orchard`. */
+export type OrchardTreeSelection = `orchard:${number}`
+
+export type Selectable = 'house' | 'upperFloor' | 'pool' | 'quincho' | 'parking' | 'techRoom' | 'solarGround' | 'toolShed' | 'waterStorage' | 'techScreen' | 'paths' | 'future' | 'orchard' | OrchardTreeSelection
 
 export interface Row {
   label: string
@@ -110,6 +116,8 @@ export interface PropertyInfo {
   solar: Card
   summary: PropertySummary
   landscape: Card
+  /** Huerto de árboles frutales (propuesta, solo V2). */
+  orchard: Card
   vehicleFence: Card
   poolLounge: Card
   /** Fichas para la selección de elementos en el plano y en 3D. */
@@ -131,8 +139,10 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
   // Elementos construidos y pavimentos, para ocupación y superficie libre.
   const built = visibleElements(shared).flatMap((id) => worldFootprint(id, shared, sc))
   const access = computeAccess(shared, sc)
-  const paved = [...access.driveway, ...access.paths.flatMap((p) => p.rects)]
-  const occupiedArea = unionArea([...built, ...paved])
+  // V2: gravilla de senderos secundarios y base de hormigón del recinto técnico
+  const v2 = v2Surfaces(state, scenarioId)
+  const paved = [...access.driveway, ...access.paths.flatMap((p) => p.rects), ...v2.gravel]
+  const occupiedArea = unionArea([...built, ...paved, ...v2.concrete])
   const pavedArea = unionArea(paved)
   const lotArea = W * D
 
@@ -149,6 +159,7 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
       { label: 'Superficie libre', value: fmtM2(lotArea - occupiedArea) },
       { label: 'Ocupación', value: `${num(lotArea ? (occupiedArea / lotArea) * 100 : 0, 1)} %` },
       { label: 'De ella, pavimento', value: fmtM2(pavedArea) },
+      ...(state.distribution === 'V2' ? [{ label: 'Huerto de árboles frutales (propuesta)', value: fmtM2(orchardArea(scenarioId)) }] : []),
     ],
   }
 
@@ -372,11 +383,29 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
   const pedestrian = access.paths.find((pth) => pth.id === 'peatonal')
   const walk = walkwayFixtures(pedestrian?.centerline ?? [])
   const quinchoPath = access.paths.find((pth) => pth.id === 'quincho')
+  const circ = circulationFor(state, scenarioId)
+  const circSum = circulationSummary(circ)
+  const isV2 = state.distribution === 'V2'
+  const secondaryGroups: Group[] = isV2
+    ? [
+        {
+          title: 'Senderos secundarios (propuesta)',
+          rows: [
+            ...circ.secondary.map((p) => ({ label: p.label, value: `${fmtM(p.length)} · ${fmtM2(p.rects.reduce((a, r) => a + (r.x1 - r.x0) * (r.z1 - r.z0), 0))}` })),
+            { label: 'Largo total', value: fmtM(circSum.secondaryLength) },
+            { label: 'Superficie total', value: fmtM2(circSum.secondaryArea) },
+            { label: 'Ancho', value: fmtM(CIRC.secondaryWidth) },
+            { label: 'Material', value: 'Gravilla compactada estabilizada, con bordes discretos' },
+            ...(circ.unreachable.length > 0 ? [{ label: 'Sin recorrido', value: circ.unreachable.join(', ') }] : []),
+          ],
+        },
+      ]
+    : []
   const pathsCard: Card = {
     title: 'Caminos y acceso',
     rows: [
       { label: 'Ancho del acceso vehicular', value: fmtM(DIMENSIONS.drivewayWidth) },
-      { label: 'Ancho de caminos peatonales', value: fmtM(DIMENSIONS.pathWidth) },
+      { label: 'Ancho del sendero principal', value: fmtM(DIMENSIONS.mainPathWidth) },
       { label: 'Superficie pavimentada', value: fmtM2(pavedArea) },
     ],
     groups: [
@@ -384,9 +413,9 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
         title: 'Sendero peatonal (propuesta)',
         rows: [
           { label: 'Largo', value: fmtM(walk.length) },
-          { label: 'Ancho', value: fmtM(DIMENSIONS.pathWidth) },
-          { label: 'Superficie', value: fmtM2(walk.length * DIMENSIONS.pathWidth) },
-          { label: 'Material', value: 'Pavimento claro antideslizante' },
+          { label: 'Ancho', value: fmtM(DIMENSIONS.mainPathWidth) },
+          { label: 'Superficie', value: fmtM2(walk.length * DIMENSIONS.mainPathWidth) },
+          { label: 'Material', value: isV2 ? 'Hormigón con juntas decorativas cada 1,5 m, superficie antideslizante' : 'Pavimento claro antideslizante' },
           { label: 'Cantidad de balizas', value: String(walk.fixtures.length) },
           { label: 'Altura de balizas', value: fmtM(BALIZA_HEIGHT) },
           { label: 'Separación', value: `${fmtM(walk.spacing)} (objetivo ${fmtM(WALKWAY_SPACING_TARGET)})` },
@@ -401,6 +430,7 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
           { label: 'Paso por la piscina', value: 'No; rodea el recinto con cierre' },
         ],
       },
+      ...secondaryGroups,
     ],
   }
 
@@ -460,9 +490,11 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
 
   const cards: Record<Selectable, Card> = {
     house,
+    orchard: orchardCard(state, scenarioId),
     upperFloor: upperCard,
     toolShed: toolShedCard,
     waterStorage: waterStorageCard(state, scenarioId),
+    techScreen: techScreenCard(state, scenarioId),
     pool: poolCard,
     quincho: quinchoCard,
     parking: parkingCard,
@@ -508,6 +540,7 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
     house,
     summary,
     landscape: landscapeCard(state, scenarioId),
+    orchard: orchardCard(state, scenarioId),
     vehicleFence: vehicleFenceCard(state, scenarioId),
     poolLounge: poolLoungeCard(state, scenarioId),
     pool: poolCard,
@@ -516,7 +549,7 @@ export function computePropertyInfo(state: ProjectState, scenarioId: ScenarioId)
     fence: fenceCard,
     solar: solarCard,
     cards,
-    measures: [...buildMeasures(state, scenarioId, wingsWorld), ...vehicleFenceMeasures(state, scenarioId)],
+    measures: [...buildMeasures(state, scenarioId, wingsWorld), ...vehicleFenceMeasures(state, scenarioId), ...orchardMeasures(state, scenarioId), ...techScreenMeasures(state, scenarioId)],
   }
 }
 

@@ -1,6 +1,7 @@
 // Rincón botánico: jardinera de 3 × 2 m con dos monsteras, una alocasia y un árbol de jade.
 // Propuesta provisional: posiciones fijas por terreno, solo para la distribución V2.
 
+import { v2Surfaces } from './circulation'
 import type { ProjectState, Rect, ScenarioId } from '../types'
 import { activeElements, computeAccess, worldFootprint } from './geometry'
 import type { Card } from './info'
@@ -67,6 +68,7 @@ export function botanicalIssues(state: ProjectState, scenarioId: ScenarioId): st
     ...access.driveway,
     ...access.apron,
     ...access.paths.flatMap((p) => p.rects),
+    ...v2Surfaces(state, scenarioId).all,
   ]
   const planter = BOTANICAL_PLANTER[scenarioId]
   const issues: string[] = []

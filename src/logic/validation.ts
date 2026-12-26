@@ -1,6 +1,9 @@
 // Validaciones básicas de la propuesta en cada terreno.
 
 import { computeManeuvers } from './info'
+import { orchardIssues } from './orchard'
+import { techScreenIssues } from './technical'
+import { circulationFor } from './circulation'
 import { VEHICLES } from './maneuver'
 import { quinchoLayoutIssues } from './quincho'
 import type { ElementId, ProjectState, Rect, ScenarioId } from '../types'
@@ -213,6 +216,11 @@ export function validateScenario(state: ProjectState, scenarioId: ScenarioId): I
       elements: ['house'],
     })
   }
+
+  for (const message of orchardIssues(state, scenarioId)) issues.push({ level: 'warning', message, elements: ['orchard'] as never })
+  // V2: recinto técnico (espacio de servicio, distancias) y senderos secundarios (destinos alcanzables)
+  for (const message of techScreenIssues(state, scenarioId)) issues.push({ level: 'warning', message, elements: ['waterStorage'] as never })
+  for (const label of circulationFor(state, scenarioId).unreachable) issues.push({ level: 'warning', message: `Sendero secundario: sin recorrido hasta ${label.toLowerCase()}`, elements: [] as never })
 
   return issues
 }

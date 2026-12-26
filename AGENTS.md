@@ -101,6 +101,11 @@ Ninguna imagen del PDF se captura por tiempo transcurrido. Cada captura es una *
 - **Registro técnico** (opción del diálogo, JSON): por captura, guarda el id, la sección, el terreno, la cámara esperada y la efectiva, los estados esperado y efectivo, la resolución, los tiempos de preparación y de captura, el resultado, los intentos y las huellas de imagen (SHA-256 y perceptual).
 - **Pruebas:** `npm test` (`tests/export/`, ejecutor nativo de Node ≥ 23.6) cubre la sincronización con render lento simulado, las confirmaciones antiguas, los plazos, los reintentos, la cancelación, la restauración, los duplicados, la transición 2D → 3D y las exportaciones consecutivas. Todo cambio en la captura debe mantenerlas en verde y validarse exportando A y B por separado.
 
+### 4.5 Paisajismo y mascotas (regla permanente)
+- Las plantas tóxicas para perros (monstera, alocasia, árbol de jade y lavanda) no se ubican en zonas de paso de mascotas. La lavanda se excluyó de las jardineras por la base ASPCA.
+- Cada especie nueva se verifica en la base ASPCA antes de incorporarla al proyecto. Las gramíneas y cubresuelos del proyecto siguen pendientes de esa verificación.
+- Los senderos secundarios no cruzan construcciones, vehículos, huerto ni reservas. El trazado se valida con `circulationFor` y `techScreenIssues`.
+
 ## 5. Características actuales
 
 Son iniciales y pueden evolucionar. No tratarlas como definitivas salvo que aparezcan como confirmadas en `DESIGN_DECISIONS.md`.

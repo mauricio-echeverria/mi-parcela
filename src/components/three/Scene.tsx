@@ -29,7 +29,7 @@ import {
   rectW,
   type Room,
   type WallSegment, type UpperFloorGeometry, computeUpperFloor, toWorld } from '../../logic/geometry'
-import type { ElementId, ProjectState, ScenarioId, ViewMode } from '../../types'
+import type { ElementId, ProjectState, Rect, ScenarioId, ViewMode } from '../../types'
 import { computeFenceInfo, computePropertyInfo, fenceInfoCard, parkingDetailCards, quinchoInfoCard, type Card, type Measure, type Selectable } from '../../logic/info'
 import { InfoPoint, type InfoCardData } from './InfoPoint'
 import { DrainageElements, FlowArrows, RainSheet, drainageInfoPoints } from './Drainage3D'
@@ -43,10 +43,15 @@ import { FEATURES } from '../../config/features'
 import { PedestrianGateAssembly, PrecastRun, VehicleGateAssembly } from './PrecastFence'
 import { barkTexture, concreteTexture, floorWoodTexture, gravelTexture, lawnTexture, pavingTexture, porcelainWoodTexture, stuccoTexture, woodTexture } from './textures'
 import { LANDSCAPE_PLAN, SPECIES, landscapeInfoCard, type PlannedPlanter, type Species } from '../../logic/landscape'
+import { ORCHARD_PLAN, type Growth } from '../../logic/orchard'
 import { vehicleEnclosure, vehicleFenceCard } from '../../logic/vehicleFence'
 import { loungeZone, unionBoundary } from '../../logic/poolLounge'
 import { PoolLounge } from './PoolLounge'
 import { PoolWater } from './PoolWater'
+import { Orchard } from './Orchard'
+import { TECH, techScreenCard, techScreenGeometry } from '../../logic/technical'
+import { circulationFor } from '../../logic/circulation'
+import { hashText, seeded } from './random'
 import { VEG_SPECIES, isFlowering, leafFactor, QUALITY_CLUSTERS, QUALITY_WIND, type Quality, type Season, type VegSpecies } from '../../logic/vegetation'
 import { QUINCHO_HEIGHTS, QUINCHO_LAYOUT, QUINCHO_LIGHTING, QUINCHO_MODE_LEVELS, QUINCHO_WALL_LENGTH, QUINCHO_WALL_HEIGHT, type QuinchoMode } from '../../logic/quincho'
 import {
@@ -64,7 +69,7 @@ import {
   type NightLevel,
 } from './Lighting'
 
-export type CameraPreset = 'complex' | 'aerial' | 'facade' | 'access' | 'parking' | 'entrance' | 'gate' | 'gateInside' | 'pool' | 'quincho' | 'quinchoPool' | 'quinchoInside' | 'rear' | 'top' | 'housetop' | 'center' | 'human' | 'toolShed' | 'toolShedInside' | 'upperExterior' | 'upperTop' | 'bedroom' | 'bath' | 'wic' | 'terrace' | 'poolNight' | 'poolLounge' | 'poolWater' | 'water' | 'botanical' | 'free'
+export type CameraPreset = 'complex' | 'aerial' | 'facade' | 'techScreen' | 'frontGarden' | 'circulation' | 'access' | 'parking' | 'entrance' | 'gate' | 'gateInside' | 'pool' | 'quincho' | 'quinchoPool' | 'quinchoInside' | 'rear' | 'top' | 'housetop' | 'center' | 'human' | 'toolShed' | 'toolShedInside' | 'upperExterior' | 'upperTop' | 'bedroom' | 'bath' | 'wic' | 'terrace' | 'poolNight' | 'poolLounge' | 'poolWater' | 'water' | 'botanical' | 'orchard' | 'orchardTop' | 'orchardHuman' | 'free'
 
 /** Cámaras interiores del segundo piso: sin cubierta, para ver los recintos. */
 const UPPER_INTERIOR_PRESETS = new Set<CameraPreset>(['bedroom', 'bath', 'wic'])
@@ -120,6 +125,10 @@ interface Props {
   focusNonce: number
   /** Restaura la cámara al último preset (tecla R). */
   onRestore: () => void
+  /** Huerto: etapa de crecimiento representada (sesión, no se guarda en el proyecto). */
+  orchardGrowth?: Growth
+  /** Huerto: muestra las líneas de riego por goteo (sesión; oculto por defecto). */
+  showIrrigation?: boolean
   /** Exportación PDF: id de la solicitud de captura aplicada en este render (null fuera de la exportación). */
   captureToken?: string | null
   /** Exportación en curso: renderizado bajo demanda y navegación bloqueada. */
@@ -804,6 +813,8 @@ function House({ state, scenarioId, view, floor = 'all', hideRoof = false, onSel
 
       {/* Tablas de madera en la fachada de acceso (calle) */}
       <Box p={[h.entrance.x + 2.8, H / 2, -0.15]} s={[3.2, H - 0.2, 0.05]} color="#a57a4d" map={slatTex} castShadow={false} />
+      {/* Fachada de la distribución V2: marquesina, marco de la puerta, canaletas y bajadas */}
+      {state.distribution === 'V2' && <FacadeDetails h={h} H={H} />}
 
       {/* Tabiques interiores */}
       {partitions.map((e, i) => {
@@ -1171,6 +1182,188 @@ function WaterStorage({ state, scenarioId }: { state: ProjectState; scenarioId: 
         <meshStandardMaterial color="#9aa3ab" metalness={0.4} roughness={0.4} />
       </mesh>
     </Placed>
+  )
+}
+
+
+/** Fachada de acceso (V2): marquesina metálica, marco de madera de la puerta, canaleta y bajadas de aguas lluvias. Coordenadas locales de la vivienda. */
+function FacadeDetails({ h, H }: { h: ReturnType<typeof computeHouse>; H: number }) {
+  const ex = h.entrance.x
+  const metal = '#2f3439'
+  const wood = useMemo(() => woodTexture([1, 2]), [])
+  const doorW = 1.0
+  const doorH = 2.2
+  const canopyY = 2.65
+  const frontZ = -0.13
+  const gutterZ = -0.3
+  const sw = h.socialWing
+  const gutterLen = sw.x1 - sw.x0
+  return (
+    <>
+      {/* Marquesina de acceso con voladizo hacia la calle y soportes metálicos */}
+      <Box p={[ex, canopyY, -0.8]} s={[3.2, 0.1, 1.6]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+      <Box p={[ex - 1.5, canopyY / 2, -1.55]} s={[0.08, canopyY, 0.08]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+      <Box p={[ex + 1.5, canopyY / 2, -1.55]} s={[0.08, canopyY, 0.08]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+      {/* Marco de madera alrededor de la puerta */}
+      <Box p={[ex - doorW / 2 - 0.05, doorH / 2, frontZ]} s={[0.1, doorH, 0.06]} color="#a57a4d" map={wood} castShadow={false} />
+      <Box p={[ex + doorW / 2 + 0.05, doorH / 2, frontZ]} s={[0.1, doorH, 0.06]} color="#a57a4d" map={wood} castShadow={false} />
+      <Box p={[ex, doorH + 0.07, frontZ]} s={[doorW + 0.2, 0.14, 0.06]} color="#a57a4d" map={wood} castShadow={false} />
+      {/* Canaleta de aguas lluvias bajo el alero y bajadas en los extremos */}
+      <Box p={[(sw.x0 + sw.x1) / 2, H + 0.02, gutterZ]} s={[gutterLen, 0.12, 0.14]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+      {[sw.x0 + 0.3, sw.x1 - 0.3].map((x, i) => (
+        <mesh key={`bj${i}`} position={[x, H / 2, gutterZ]} castShadow={false}>
+          <cylinderGeometry args={[0.05, 0.05, H, 10]} />
+          <meshStandardMaterial color={metal} metalness={0.4} roughness={0.5} />
+        </mesh>
+      ))}
+    </>
+  )
+}
+
+/** Recinto técnico (V2): cerramiento antracita con listones de madera, puerta de mantenimiento al norte, jardinera al sur y luz de servicio. */
+function TechScreen({ state, scenarioId, season }: { state: ProjectState; scenarioId: ScenarioId; season: Season }) {
+  const g = techScreenGeometry(state, scenarioId)
+  const s = g.screen
+  const w = s.x1 - s.x0
+  const d = s.z1 - s.z0
+  const cx = (s.x0 + s.x1) / 2
+  const cz = (s.z0 + s.z1) / 2
+  const H = TECH.height
+  const metal = '#2f3439'
+  const slat = useMemo(() => woodTexture([1, 3]), [])
+  const sides: { a: [number, number]; b: [number, number]; horizontal: boolean; north: boolean }[] = [
+    { a: [s.x0, s.z0], b: [s.x1, s.z0], horizontal: true, north: false },
+    { a: [s.x1, s.z0], b: [s.x1, s.z1], horizontal: false, north: false },
+    { a: [s.x1, s.z1], b: [s.x0, s.z1], horizontal: true, north: true },
+    { a: [s.x0, s.z1], b: [s.x0, s.z0], horizontal: false, north: false },
+  ]
+  const slatY = 0.15 + (H - 0.3) / 2
+  const slatH = H - 0.3
+  const pitch = 0.2
+  const posts: [number, number][] = []
+  const slats: ReactNode[] = []
+  const rails: ReactNode[] = []
+  sides.forEach((sd, si) => {
+    const len = sd.horizontal ? Math.abs(sd.b[0] - sd.a[0]) : Math.abs(sd.b[1] - sd.a[1])
+    const n = Math.max(1, Math.ceil(len / 1.2))
+    for (let k = 0; k < n; k++) {
+      const t = k / n
+      posts.push([sd.a[0] + (sd.b[0] - sd.a[0]) * t, sd.a[1] + (sd.b[1] - sd.a[1]) * t])
+    }
+    const count = Math.floor((len - 0.2) / pitch) + 1
+    for (let k = 0; k < count; k++) {
+      const off = 0.1 + k * pitch
+      const x = sd.horizontal ? sd.a[0] + Math.sign(sd.b[0] - sd.a[0]) * off : sd.a[0]
+      const z = sd.horizontal ? sd.a[1] : sd.a[1] + Math.sign(sd.b[1] - sd.a[1]) * off
+      if (sd.north && x > g.gate.x0 - 0.05 && x < g.gate.x1 + 0.05) continue
+      slats.push(
+        <Box
+          key={`sl${si}-${k}`}
+          p={[x, slatY, z]}
+          s={sd.horizontal ? [0.12, slatH, 0.05] : [0.05, slatH, 0.12]}
+          color="#a57a4d"
+          map={slat}
+          castShadow={false}
+        />,
+      )
+    }
+    const mx = (sd.a[0] + sd.b[0]) / 2
+    const mz = (sd.a[1] + sd.b[1]) / 2
+    rails.push(
+      <Box key={`rl${si}`} p={[mx, H - 0.05, mz]} s={sd.horizontal ? [len + 0.08, 0.1, 0.1] : [0.1, 0.1, len + 0.08]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />,
+    )
+  })
+  const gatePosts = [g.gate.x0, g.gate.x1].map((x, i) => (
+    <Box key={`gp${i}`} p={[x, H / 2, g.gate.z]} s={[0.08, H, 0.08]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+  ))
+  const pl = g.planter
+  const plW = pl.x1 - pl.x0
+  const plCx = (pl.x0 + pl.x1) / 2
+  const plCz = (pl.z0 + pl.z1) / 2
+  const rom = VEG_SPECIES.romero
+  const gram = VEG_SPECIES.gramineas
+  const plantCount = Math.max(2, Math.round(plW / 1.2))
+  return (
+    <group>
+      {/* Losa de hormigón con pendiente al drenaje, bajo el equipo y el espacio de servicio */}
+      <Box p={[cx, 0.05, cz]} s={[w, 0.1, d]} color="#bdb7aa" roughness={0.9} castShadow={false} receiveShadow />
+      {posts.map(([x, z], i) => (
+        <Box key={`po${i}`} p={[x, H / 2, z]} s={[0.08, H, 0.08]} color={metal} metalness={0.4} roughness={0.5} castShadow={false} />
+      ))}
+      {slats}
+      {rails}
+      {gatePosts}
+      {/* Cubierta de listones con separación para ventilación natural: oculta el equipo también desde arriba */}
+      {Array.from({ length: Math.floor(d / 0.22) + 1 }, (_, k) => (
+        <Box key={`tl${k}`} p={[cx, H + 0.02, s.z0 + 0.11 + k * 0.22]} s={[w + 0.1, 0.05, 0.1]} color="#a57a4d" map={slat} castShadow={false} />
+      ))}
+      {/* Puerta de mantenimiento con listones de madera */}
+      <Box p={[(g.gate.x0 + g.gate.x1) / 2, slatY, g.gate.z]} s={[g.gate.x1 - g.gate.x0, slatH, 0.06]} color="#8b6b4a" map={slat} castShadow={false} />
+      {/* Jardinera exterior en la cara sur: romero y gramíneas */}
+      <Box p={[plCx, TECH.planterHeight / 2, plCz]} s={[plW, TECH.planterHeight, TECH.planterDepth]} color="#6b6a64" roughness={0.9} castShadow={false} />
+      <Box p={[plCx, TECH.planterHeight + 0.01, plCz]} s={[plW - 0.08, 0.02, TECH.planterDepth - 0.08]} color="#d8d2c4" castShadow={false} />
+      {Array.from({ length: plantCount }, (_, i) => {
+        const x = pl.x0 + ((i + 0.5) * plW) / plantCount
+        return i % 2 === 0 ? (
+          <mesh key={`rm${i}`} position={[x, TECH.planterHeight + 0.22, plCz]} scale={[1, 0.8, 1]} castShadow={false}>
+            <sphereGeometry args={[0.2, 10, 8]} />
+            <meshStandardMaterial color={rom.foliage[season][0]} roughness={0.95} />
+          </mesh>
+        ) : (
+          <mesh key={`gm${i}`} position={[x, TECH.planterHeight + 0.3, plCz]} castShadow={false}>
+            <coneGeometry args={[0.06, 0.5, 5]} />
+            <meshStandardMaterial color={gram.foliage[season][1]} roughness={0.95} />
+          </mesh>
+        )
+      })}
+      {/* Iluminación de servicio dentro del recinto, sobre la sala de bombas */}
+      <ModeLamp
+        p={[(g.pumpRoom.x0 + g.pumpRoom.x1) / 2, H - 0.25, (g.pumpRoom.z0 + g.pumpRoom.z1) / 2]}
+        r={0.08}
+        color="#fff4d6"
+        emissive="#ffd9a0"
+        base={0.1}
+        mult={3}
+      />
+    </group>
+  )
+}
+
+/** Sendero principal de hormigón (V2): losas con juntas decorativas cada 1,5 m y bordes definidos. */
+function ConcretePath({ rects }: { rects: Rect[] }) {
+  const JOINT = 1.5
+  return (
+    <group>
+      {rects.map((r, i) => {
+        const cxr = (r.x0 + r.x1) / 2
+        const czr = (r.z0 + r.z1) / 2
+        const w = r.x1 - r.x0
+        const d = r.z1 - r.z0
+        const along = d >= w
+        const len = along ? d : w
+        const n = Math.max(0, Math.ceil(len / JOINT) - 1)
+        return (
+          <group key={i}>
+            <Box p={[cxr, 0.03, czr]} s={[w, 0.05, d]} color="#cfcac0" roughness={0.9} castShadow={false} receiveShadow />
+            {Array.from({ length: n }, (_, k) => {
+              const t = (k + 1) * JOINT
+              return along ? (
+                <Box key={`j${k}`} p={[cxr, 0.0585, r.z0 + t]} s={[w - 0.1, 0.006, 0.02]} color="#8d887e" castShadow={false} />
+              ) : (
+                <Box key={`j${k}`} p={[r.x0 + t, 0.0585, czr]} s={[0.02, 0.006, d - 0.1]} color="#8d887e" castShadow={false} />
+              )
+            })}
+            {(along ? [r.x0 + 0.03, r.x1 - 0.03] : [r.z0 + 0.03, r.z1 - 0.03]).map((o, k) =>
+              along ? (
+                <Box key={`e${k}`} p={[o, 0.04, czr]} s={[0.06, 0.08, d]} color="#e5e0d6" castShadow={false} />
+              ) : (
+                <Box key={`e${k}`} p={[cxr, 0.04, o]} s={[w, 0.08, 0.06]} color="#e5e0d6" castShadow={false} />
+              ),
+            )}
+          </group>
+        )
+      })}
+    </group>
   )
 }
 
@@ -2044,24 +2237,6 @@ function SolarGround({ state, scenarioId }: { state: ProjectState; scenarioId: S
 // Paisajismo (V2): árboles con corteza, follaje en instancias y variación por ejemplar
 // ---------------------------------------------------------------------------
 
-/** Generador determinista: cada ejemplar tiene una variación estable entre recargas. */
-function seeded(seed: number) {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function hashText(s: string) {
-  let h = 2166136261
-  for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
-  return h >>> 0
-}
-
 /** Masa de hojas compartida: icosaedro con deformación fija (no se crea por árbol). */
 let clumpGeo: THREE.BufferGeometry | null = null
 function clumpGeometry() {
@@ -2251,7 +2426,6 @@ function LandscapePlanter({ p, season }: { p: PlannedPlanter; season: Season }) 
     const n = kind === 'romero' ? 2 : kind === 'gramineas' ? 5 : 6
     return Array.from({ length: n }, (_, i) => ({ kind, x: p.x0 + 0.3 + ((i + 0.5) * (w - 0.6)) / n, z: cz + (ki % 2 ? 0.12 : -0.12) }))
   })
-  const lav = VEG_SPECIES.lavanda
   const gram = VEG_SPECIES.gramineas
   const rom = VEG_SPECIES.romero
   return (
@@ -2259,12 +2433,7 @@ function LandscapePlanter({ p, season }: { p: PlannedPlanter; season: Season }) 
       <Box p={[cx, 0.22, cz]} s={[w, 0.44, d]} color="#6b6a64" roughness={0.9} castShadow={false} />
       <Box p={[cx, 0.455, cz]} s={[w - 0.08, 0.03, d - 0.08]} color="#d8d2c4" map={gravel} castShadow={false} />
       {plants.map((q, i) =>
-        q.kind === 'lavanda' ? (
-          <mesh key={`pl${i}`} position={[q.x, 0.62, q.z]} castShadow={false}>
-            <sphereGeometry args={[0.16, 10, 8]} />
-            <meshStandardMaterial color={isFlowering(lav, season) ? lav.flowerColor : lav.foliage[season][0]} roughness={0.95} />
-          </mesh>
-        ) : q.kind === 'gramineas' ? (
+        q.kind === 'gramineas' ? (
           <mesh key={`pl${i}`} position={[q.x, 0.7, q.z]} castShadow={false}>
             <coneGeometry args={[0.07, 0.5, 5]} />
             <meshStandardMaterial color={gram.foliage[season][1]} roughness={0.95} />
@@ -2391,11 +2560,26 @@ function Terrain({ state, scenarioId, onSelect, link, season, quality, vehicleDo
             ),
           )
         })}
-        {access.paths.flatMap((pth) =>
-          pth.rects.map((r, i) => (
-            <Box key={`${pth.id}${i}`} p={[rectCenter(r).x, 0.03, rectCenter(r).z]} s={[rectW(r), 0.05, rectD(r)]} color="#e7e2d6" map={pavingMap} castShadow={false} receiveShadow />
-          )),
+        {access.paths.map((pth) =>
+          pth.id === 'peatonal' && state.distribution === 'V2' ? (
+            <ConcretePath key="peatonal" rects={pth.rects} />
+          ) : (
+            <group key={pth.id}>
+              {pth.rects.map((r, i) => (
+                <Box key={`${pth.id}${i}`} p={[rectCenter(r).x, 0.03, rectCenter(r).z]} s={[rectW(r), 0.05, rectD(r)]} color="#e7e2d6" map={pavingMap} castShadow={false} receiveShadow />
+              ))}
+            </group>
+          ),
         )}
+        {/* V2: senderos secundarios de gravilla estabilizada (bodega, recinto técnico y piscina) */}
+        {state.distribution === 'V2' &&
+          circulationFor(state, scenarioId).secondary.map((pth) => (
+            <group key={pth.id}>
+              {pth.rects.map((r, i) => (
+                <Box key={`${pth.id}${i}`} p={[rectCenter(r).x, 0.03, rectCenter(r).z]} s={[rectW(r), 0.05, rectD(r)]} color="#c9b28a" map={gravelMap} castShadow={false} receiveShadow />
+              ))}
+            </group>
+          ))}
       </group>
 
       {/* Cierre perimetral de panderetas prefabricadas de hormigón, con sus accesos */}
@@ -2572,6 +2756,18 @@ function presetCamera(preset: CameraPreset, state: ProjectState, scenarioId: Sce
       return { pos: [sc.width / 2, dist * 0.75, sc.depth / 2 - dist * 0.72], target: [sc.width / 2, 0, sc.depth / 2] }
     case 'facade':
       return { pos: [hp.x + 9, 4.5, hp.z - 17], target: [hp.x, 1.6, hp.z] }
+    case 'frontGarden':
+      // Jardín delantero (V2): nivel humano dentro del terreno, por encima del cierre frontal.
+      return { pos: [44, 2.0, 11], target: [28, 1.4, 31] }
+    case 'techScreen': {
+      // Recinto técnico (V2): desde la calle y el acceso peatonal, con el cerramiento y la jardinera visibles.
+      const t = techScreenGeometry(state, scenarioId).screen
+      const cx = (t.x0 + t.x1) / 2
+      return { pos: [cx + 6, 2.6, t.z0 - 9], target: [cx, 1.2, (t.z0 + t.z1) / 2] }
+    }
+    case 'circulation':
+      // Senderos (V2): vista cenital oblicua del frente y de la red de caminos.
+      return { pos: [sc.width / 2, 58, 24], target: [sc.width / 2, 0, 30] }
     case 'access':
       return { pos: [sc.vehicleGateX + 6, 2.2, -4], target: [sc.vehicleGateX, 1.2, 22] }
     case 'parking': {
@@ -2623,6 +2819,24 @@ function presetCamera(preset: CameraPreset, state: ProjectState, scenarioId: Sce
     case 'water': {
       const wsl = sc.layout.waterStorage
       return { pos: [wsl.x - 3, 3.2, wsl.z + 11], target: [wsl.x, 1.2, wsl.z] }
+    }
+    case 'orchard':
+    case 'orchardTop':
+    case 'orchardHuman': {
+      // Huerto (solo V2): la posición sale del plano del huerto de cada terreno.
+      if (state.distribution !== 'V2') return null
+      const f = ORCHARD_PLAN[scenarioId].frame
+      const w = f.x1 - f.x0
+      const d = f.z1 - f.z0
+      const cx = (f.x0 + f.x1) / 2
+      const cz = (f.z0 + f.z1) / 2
+      const dist = Math.max(w, d)
+      if (preset === 'orchard') return { pos: [cx - 0.35 * w, 0.55 * dist + 6, f.z0 - 0.5 * dist], target: [cx, 1, cz] }
+      if (preset === 'orchardTop') return { pos: [cx, dist * 1.3 + 4, cz + 0.01], target: [cx, 0, cz], up: [0, 0, 1] }
+      // Nivel humano en el eje del sendero central, mirando hacia el fondo del huerto.
+      const mid = Math.floor(ORCHARD_PLAN[scenarioId].cols.length / 2)
+      const xc = (ORCHARD_PLAN[scenarioId].cols[mid - 1] + ORCHARD_PLAN[scenarioId].cols[mid]) / 2
+      return { pos: [xc, 1.65, f.z0 - 4], target: [xc, 1.5, cz + 2] }
     }
     case 'botanical': {
       const bp = BOTANICAL_PLANTER[sc.id]
@@ -2894,12 +3108,13 @@ function CaptureSync({ token, visual, measures, state, scenarioId }: { token: st
 // Escena
 // ---------------------------------------------------------------------------
 
-export function Scene({ state, scenarioId, view, night, preset, nonce, measures, showMeasures, showInfo, onSelect, poolDoorOpen, onTogglePoolDoor, toolDoorOpen, onToggleToolDoor, floorView = 'all', hideRoof = false, season = 'verano', quality = 'medio', vehicleDoorOpen = false, onToggleVehicleDoor = () => {}, loungeRecline = [0, 0, 0, 0], umbrellaOpen = [true, true], onToggleRecline = () => {}, onToggleUmbrella = () => {}, quinchoMode, selected, focusNonce, onRestore, rain, rainLevel = 'none', rainStage, rainLayer, rainFlow, drainageImproved, captureToken = null, exporting = false, captureMeta }: Props) {
+export function Scene({ state, scenarioId, view, night, preset, nonce, measures, showMeasures, showInfo, onSelect, poolDoorOpen, onTogglePoolDoor, toolDoorOpen, onToggleToolDoor, floorView = 'all', hideRoof = false, season = 'verano', quality = 'medio', vehicleDoorOpen = false, onToggleVehicleDoor = () => {}, loungeRecline = [0, 0, 0, 0], umbrellaOpen = [true, true], onToggleRecline = () => {}, onToggleUmbrella = () => {}, quinchoMode, selected, focusNonce, onRestore, rain, rainLevel = 'none', rainStage, rainLayer, rainFlow, drainageImproved, captureToken = null, exporting = false, captureMeta, orchardGrowth = 'adultos', showIrrigation = false }: Props) {
   const [link] = useState<FocusLink>(createFocusLink)
   const sc = state.scenarios[scenarioId]
   const fenceCardData = useMemo(() => fenceInfoCard(computeFenceInfo(state, scenarioId)), [state, scenarioId])
   const toolShedCardData = useMemo(() => toolShedInfoCard(computePropertyInfo(state, scenarioId).cards.toolShed), [state, scenarioId])
   const waterCardData = useMemo(() => cardInfo(waterStorageCard(state, scenarioId), 'Reserva potable de 5.000 L y estanque de lluvia. Propuesta conceptual con dimensiones provisionales; sin cálculo hidráulico.'), [state, scenarioId])
+  const techCardData = useMemo(() => cardInfo(techScreenCard(state, scenarioId), 'Cerramiento de servicio que oculta los equipos de agua desde el acceso y la vivienda. Dimensiones provisionales; el estanque no se modifica.'), [state, scenarioId])
   const upperCardData = useMemo(() => upperInfoCard(computePropertyInfo(state, scenarioId).cards.upperFloor), [state, scenarioId])
   // Punto informativo del segundo piso: frente del volumen superior, a la altura del piso alto.
   const upperInfoPos = useMemo<[number, number, number]>(() => {
@@ -2945,6 +3160,8 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
     showInfo,
     quinchoMode,
     umbrellaOpen,
+    orchardGrowth,
+    irrigation: showIrrigation,
   }
 
   return (
@@ -2968,6 +3185,7 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
           {sceneView && <NightSky />}
 
           <Terrain state={state} scenarioId={scenarioId} onSelect={onSelect} link={link} season={season} quality={quality} vehicleDoorOpen={vehicleDoorOpen} onToggleVehicleDoor={onToggleVehicleDoor} showInfo={showInfo && sceneView} />
+          <Orchard state={state} scenarioId={scenarioId} season={season} quality={quality} growth={orchardGrowth} showIrrigation={showIrrigation} showInfo={showInfo && sceneView} onSelect={onSelect} link={link} />
           <group ref={focusRef(link, 'house')} onClick={pickHandler(onSelect, 'house')}>
             <House state={state} scenarioId={scenarioId} view={view} floor={floorView} hideRoof={hideRoof || UPPER_INTERIOR_PRESETS.has(preset)} onSelect={onSelect} />
           </group>
@@ -3006,6 +3224,11 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
               <WaterStorage state={state} scenarioId={scenarioId} />
             </group>
           )}
+          {state.distribution === 'V2' && ids.includes('waterStorage') && (
+            <group ref={focusRef(link, 'techScreen')} onClick={pickHandler(onSelect, 'techScreen')}>
+              <TechScreen state={state} scenarioId={scenarioId} season={season} />
+            </group>
+          )}
           {state.distribution === 'V2' && (
             <>
               <BotanicalCorner scenarioId={scenarioId} />
@@ -3023,6 +3246,9 @@ export function Scene({ state, scenarioId, view, night, preset, nonce, measures,
           {showInfo && sceneView && <InfoPoint position={fenceAnchor} card={fenceCardData} />}
           {showInfo && sceneView && ids.includes('waterStorage') && (
             <InfoPoint position={[sc.layout.waterStorage.x, 3.1, sc.layout.waterStorage.z + 3]} card={waterCardData} />
+          )}
+          {showInfo && sceneView && state.distribution === 'V2' && ids.includes('waterStorage') && (
+            <InfoPoint position={[(techScreenGeometry(state, scenarioId).screen.x0 + techScreenGeometry(state, scenarioId).screen.x1) / 2, 2.8, techScreenGeometry(state, scenarioId).screen.z1 + 2.2]} card={techCardData} />
           )}
           {showInfo && sceneView && state.distribution === 'V2' && (
             <>

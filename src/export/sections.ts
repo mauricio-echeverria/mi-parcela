@@ -15,7 +15,10 @@ import { drainageCards, DRAINAGE_PLAN, type RainLevelId } from '../logic/drainag
 import { computeUpperFloor, visibleElements } from '../logic/geometry'
 import type { CameraPreset, FloorView } from '../components/three/Scene'
 import { botanicalCard } from '../logic/botanical'
+import { ORCHARD_PLAN, ORCHARD_SPACING, orchardCard, orchardSpeciesRows, orchardSummary, type Growth } from '../logic/orchard'
+import type { Season } from '../logic/vegetation'
 import { waterStorageCard } from '../logic/water'
+import { techScreenCard } from '../logic/technical'
 import type { QuinchoMode } from '../logic/quincho'
 
 export type SectionStatus = 'confirmada' | 'provisional' | 'pendiente'
@@ -48,6 +51,12 @@ export interface CaptureSpec {
   floor?: FloorView
   /** Oculta las cubiertas en la captura. */
   hideRoof?: boolean
+  /** Estación de la vegetación en la captura (si no se indica, la del usuario). */
+  season?: Season
+  /** Huerto: etapa de crecimiento representada (si no se indica, la del usuario). */
+  orchardGrowth?: Growth
+  /** Huerto: líneas de riego visibles. Por defecto, ocultas. */
+  irrigation?: boolean
 }
 
 /** Bloque de datos de una ficha: título y filas etiqueta–valor. */
@@ -327,6 +336,109 @@ export const EXPORT_SECTIONS: ExportSection[] = [
     ],
     facts: (ctx) =>
       factsFrom([landscapeInfoCard(ctx.state, ctx.scenarioId) as CardLike], 'provisional', 'Especies y ubicaciones conceptuales. Las copas son modelos simplificados, no follaje real.'),
+  },
+  {
+    id: 'facade',
+    title: 'Fachada y acceso',
+    appliesTo: (ctx) => ctx.state.distribution === 'V2',
+    captures: () => [
+      { label: 'Entrada, día', view: '3d', preset: 'entrance' },
+      { label: 'Fachada principal, noche', view: '3d', preset: 'facade', night: true },
+      { label: 'Entrada, noche', view: '3d', preset: 'entrance', night: true },
+    ],
+    facts: () =>
+      factsFrom(
+        [
+          {
+            title: 'Fachada de acceso (propuesta)',
+            rows: [
+              { label: 'Configuración', value: 'Vivienda en L, primer piso de 150 m² y segundo piso parcial de 50 m² (sin cambios)' },
+              { label: 'Revestimiento', value: 'Estuco en tonos cálidos, con paños de madera en el acceso' },
+              { label: 'Marquesina', value: 'Metálica color antracita, con voladizo sobre la entrada' },
+              { label: 'Puerta y marcos', value: 'Puerta con apariencia de madera; marcos oscuros' },
+              { label: 'Canaletas y bajadas', value: 'Canaleta bajo el alero y bajadas en los extremos del ala social' },
+              { label: 'Iluminación', value: 'Luminaria de acceso y uplights de fachada (modo noche)' },
+            ],
+          } as CardLike,
+        ],
+        'provisional',
+        'Materiales y terminaciones conceptuales. Superficies y distribución interior sin cambios.',
+      ),
+  },
+  {
+    id: 'frontGarden',
+    title: 'Jardín delantero',
+    appliesTo: (ctx) => ctx.state.distribution === 'V2',
+    captures: () => [{ label: 'Jardín delantero, nivel humano', view: '3d', preset: 'frontGarden' }],
+    facts: (ctx) => {
+      const plan = LANDSCAPE_PLAN[ctx.scenarioId]
+      const beds = plan.planters.filter((p) => p.zone === 'jardín delantero' || p.zone === 'fachada')
+      return factsFrom(
+        [
+          {
+            title: 'Jardín delantero (propuesta)',
+            rows: [
+              { label: 'Jardineras de la fachada y del frente', value: String(beds.length) },
+              { label: 'Especies', value: 'Romero y gramíneas ornamentales (bajo consumo hídrico)' },
+              { label: 'Toxicidad', value: 'Sin lavanda en zonas de paso de perros. Romero: no tóxico (ASPCA). Gramíneas: verificar en la base ASPCA antes de plantar' },
+              { label: 'Plantas del rincón botánico', value: 'Monsteras, alocasia y árbol de jade: tóxicas para perros. Ubicación pendiente de decisión' },
+            ],
+          } as CardLike,
+        ],
+        'provisional',
+        'Propuesta de paisajismo: especies y ubicaciones conceptuales, sin cálculo de riego.',
+      )
+    },
+  },
+  {
+    id: 'technical',
+    title: 'Recinto técnico de equipos',
+    appliesTo: (ctx) => ctx.state.distribution === 'V2' && has(ctx, 'waterStorage'),
+    captures: () => [
+      { label: 'Desde la calle, día', view: '3d', preset: 'techScreen' },
+      { label: 'Desde la calle, noche', view: '3d', preset: 'techScreen', night: true },
+    ],
+    facts: (ctx) => factsFrom([techScreenCard(ctx.state, ctx.scenarioId) as CardLike], 'provisional', 'Dimensiones provisionales. El estanque y sus conexiones no cambian; el generador no está incorporado.'),
+  },
+  {
+    id: 'circulation',
+    title: 'Circulación peatonal',
+    appliesTo: (ctx) => ctx.state.distribution === 'V2',
+    captures: () => [{ label: 'Senderos, vista cenital', view: '3d', preset: 'circulation' }],
+    facts: (ctx) => {
+      const info = computePropertyInfo(ctx.state, ctx.scenarioId)
+      return factsFrom([info.cards.paths as CardLike], 'provisional', 'Trazado conceptual. Pavimentos y anchos referenciales; el recreativo para mascotas se evalúa y no se construye en esta etapa.')
+    },
+  },
+  {
+    id: 'orchard',
+    title: 'Huerto de árboles frutales',
+    appliesTo: (ctx) => ctx.state.distribution === 'V2' && Boolean(ORCHARD_PLAN[ctx.scenarioId]),
+    captures: () => [
+      { label: 'Vista general, verano, adultos', view: '3d', preset: 'orchard', season: 'verano', orchardGrowth: 'adultos' },
+      { label: 'Vista cenital, verano, adultos', view: '3d', preset: 'orchardTop', season: 'verano', orchardGrowth: 'adultos' },
+      { label: 'Distribución con riego, cenital', view: '3d', preset: 'orchardTop', season: 'verano', orchardGrowth: 'adultos', irrigation: true },
+      { label: 'Nivel humano entre filas, verano', view: '3d', preset: 'orchardHuman', season: 'verano', orchardGrowth: 'adultos' },
+      { label: 'Recién plantados, vista general', view: '3d', preset: 'orchard', season: 'primavera', orchardGrowth: 'plantados' },
+    ],
+    facts: (ctx) => {
+      const s = orchardSummary(ctx.scenarioId)
+      const card = orchardCard(ctx.state, ctx.scenarioId) as CardLike
+      const speciesRows = orchardSpeciesRows(ctx.scenarioId)
+      return {
+        ...factsFrom(
+          [card],
+          'provisional',
+          `Propuesta conceptual: ${s.trees} árboles en ${s.rows} filas, con ${ORCHARD_SPACING} m entre árboles. Especies, dimensiones y riego pendientes de validación con el clima, el suelo y el cálculo hidráulico.`,
+        ),
+        blocks: [
+          { title: 'Árboles por especie', rows: speciesRows },
+          ...factsFrom([card], 'provisional', '').blocks,
+        ],
+        description: 'Huerto de árboles frutales en la zona posterior, con senderos de gravilla, alcorques con cobertura orgánica y riego por goteo conceptual.',
+        notes: ['Las capturas de crecimiento son representaciones visuales de referencia, no una simulación agrícola validada.'],
+      }
+    },
   },
   {
     id: 'poolLounge',

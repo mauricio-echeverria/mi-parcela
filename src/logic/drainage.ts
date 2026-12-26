@@ -1,5 +1,6 @@
 import type { ProjectState, Rect, ScenarioId } from '../types'
 import { DIMENSIONS } from '../config/defaults'
+import { v2Surfaces } from './circulation'
 import { computeAccess, computeHouse, computeUpperFloor, poolEnclosure, rectArea, rectD, rectW, subtractRects, toWorldRect, worldFootprint } from './geometry'
 import type { Card } from './info'
 
@@ -179,6 +180,7 @@ export function buildModel(state: ProjectState, scenarioId: ScenarioId, improved
   const parking = worldFootprint('parking', shared, sc)
   const pool = poolEnclosure(shared, sc).deck
   const paths = access.paths.flatMap((p) => p.rects)
+  const extra = v2Surfaces(state, scenarioId)
   const nx = Math.round(sc.width / CELL)
   const nz = Math.round(sc.depth / CELL)
   const n = nx * nz
@@ -210,6 +212,9 @@ export function buildModel(state: ProjectState, scenarioId: ScenarioId, improved
       let k: number = KIND.lawn
       if (access.driveway.some((q) => inRect(x, z, q))) k = KIND.gravel
       if (access.apron.some((q) => inRect(x, z, q)) || paths.some((q) => inRect(x, z, q)) || parking.some((q) => inRect(x, z, q))) k = KIND.concrete
+      // V2: gravilla de senderos secundarios y base de hormigón del recinto técnico
+      if (extra.gravel.some((q) => inRect(x, z, q))) k = KIND.gravel
+      if (extra.concrete.some((q) => inRect(x, z, q))) k = KIND.concrete
       if (improved && (access.apron.some((q) => inRect(x, z, q)) || parking.some((q) => inRect(x, z, q)))) k = KIND.permeable
       if (improved && inRect(x, z, plan.rainGarden)) k = KIND.rainGarden
       if (improved && inRect(x, z, plan.channel)) k = KIND.channel
@@ -522,6 +527,7 @@ export function drainageIssues(state: ProjectState, scenarioId: ScenarioId): str
     ...access.driveway,
     ...access.apron,
     ...access.paths.flatMap((p) => p.rects),
+    ...v2Surfaces(state, scenarioId).all,
   ]
   const reserved = sc.reserved
   const issues: string[] = []

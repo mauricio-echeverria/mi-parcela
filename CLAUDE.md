@@ -41,6 +41,8 @@ Guardar las capturas fuera del proyecto, en la carpeta temporal de la sesión, s
 - `?exportRender=continuo` desactiva el renderizado bajo demanda durante la exportación (solo para comparar rendimiento).
 - Al agregar un elemento al proyecto, registrar también su sección en `EXPORT_SECTIONS` (AGENTS.md, sección 4.3).
 - Bodega de herramientas: `bodega=abierta` abre la puerta; `camara=toolShed` (exterior) y `camara=toolShedInside` (interior, abre la puerta). Verificar A y B por separado: la posición de la bodega es distinta en cada terreno.
+- Integración arquitectónica (solo V2): `camara=techScreen` (recinto técnico, con `noche=1` para la noche), `camara=frontGarden` (jardín delantero, nivel humano), `camara=circulation` (senderos, cenital); la fachada usa `camara=facade` o `entrance` con `noche=1`. El sendero principal y los senderos secundarios aparecen en la vista cenital. Verificar A y B por separado.
+- Huerto (solo V2): `camara=orchard` (vista general), `orchardTop` (cenital), `orchardHuman` (nivel humano); `crecimiento=plantados|crecimiento|adultos`; `riego=1` (red de goteo); `ficha=orchard` o `ficha=orchard:N` (árbol N). Verificar A y B por separado.
 - Agua de la piscina: `camara=poolWater` (vista cercana; con `noche=1` y `lluvia=light|moderate|intense`). Calidad con `calidad=bajo|medio|alto`. Verificar A y B por separado.
 - Terraza de descanso de la piscina: `camara=poolLounge` (con `noche=1` para la noche). Verificar A y B por separado.
 - Piscina nocturna: `camara=poolNight&noche=1`. Almacenamiento de agua: `camara=water` (con `noche=1` para la noche). Rincón botánico: `camara=botanical`. Verificar A y B por separado; el rincón solo existe en V2.
